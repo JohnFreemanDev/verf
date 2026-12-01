@@ -4,6 +4,7 @@ extends RefCounted
 const LIFT: float = 0.003
 const BASE_PX: float = 1.6
 const DETAIL_K: float = 0.63
+const VER: String = "room v2"
 
 static var _mi: MeshInstance3D = null
 static var _ok: bool = false
@@ -35,18 +36,14 @@ static var _mat_h: StandardMaterial3D = null
 static var _mat_f: StandardMaterial3D = null
 static var _mat_l: StandardMaterial3D = null
 
-
 static func stat() -> String:
 	return _info
-
 
 static func px_now() -> float:
 	return _px
 
-
 static func updates() -> int:
 	return _upd
-
 
 static func _v3(a: Variant) -> Vector3:
 	if typeof(a) != TYPE_ARRAY:
@@ -56,21 +53,17 @@ static func _v3(a: Variant) -> Vector3:
 		return Vector3.ZERO
 	return Vector3(float(arr[0]), float(arr[1]), float(arr[2]))
 
-
 static func _ch(x: float) -> float:
 	if x <= 0.04045:
 		return x / 12.92
 	return pow((x + 0.055) / 1.055, 2.4)
 
-
 static func _s2l(c: Color) -> Color:
 	return Color(_ch(c.r), _ch(c.g), _ch(c.b), c.a)
-
 
 static func _scaled(c: Color, k: float) -> Color:
 	var l: Color = _s2l(c)
 	return Color(l.r * k, l.g * k, l.b * k, 1.0)
-
 
 static func _read(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
@@ -84,7 +77,6 @@ static func _read(path: String) -> Dictionary:
 	if typeof(j) != TYPE_DICTIONARY:
 		return {}
 	return j as Dictionary
-
 
 static func _mk_mat(additive: bool) -> StandardMaterial3D:
 	var m: StandardMaterial3D = StandardMaterial3D.new()
@@ -105,7 +97,6 @@ static func _mk_mat(additive: bool) -> StandardMaterial3D:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 	return m
 
-
 static func _newell(vs: Array, V: Array) -> Vector3:
 	var cnt: int = vs.size()
 	if cnt < 3:
@@ -121,7 +112,6 @@ static func _newell(vs: Array, V: Array) -> Vector3:
 		return Vector3.UP
 	return n.normalized()
 
-
 static func _colors() -> void:
 	var shell: float = clampf(float(Verf.P.get("shell", 0.8)), 0.05, 1.0)
 	var neon: float = clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0)
@@ -135,7 +125,6 @@ static func _colors() -> void:
 	var fc: Color = _scaled(Verf.CORE.lerp(Verf.HOT, 0.5), neon * facek)
 	for i in _fp.size():
 		_fc[i] = fc
-
 
 static func _mesh() -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
@@ -163,7 +152,6 @@ static func _mesh() -> ArrayMesh:
 		mesh.surface_set_material(mesh.get_surface_count() - 1, _mat_l)
 	return mesh
 
-
 static func rebuild() -> void:
 	if not _ok:
 		return
@@ -177,10 +165,8 @@ static func rebuild() -> void:
 	for si in _mi.mesh.get_surface_count():
 		_mi.set_surface_override_material(si, null)
 
-
 static func restyle() -> void:
 	rebuild()
-
 
 static func tick(cam: Camera3D, delta: float) -> void:
 	if not _ok:
@@ -224,25 +210,31 @@ static func tick(cam: Camera3D, delta: float) -> void:
 	var cue: float = clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0)
 	var span: float = maxf(2.0, float(Verf.P.get("fog", 17.0)))
 	var lc: Color = _scaled(Verf.CORE.lerp(Verf.HOT, 0.35), neon)
+	var vb: Basis = cam.global_transform.basis.transposed()
 
 	var n: int = _ea.size()
 	for i in n:
 		var A: Vector3 = _ea[i]
 		var B: Vector3 = _eb[i]
-		var mid: Vector3 = (A + B) * 0.5
-		var z: float = maxf((mid - cp).dot(cf), 0.15)
+		var pv: Vector3 = _pv[i]
+		var pvv: Vector3 = vb * pv
+		var fore: float = maxf(Vector2(pvv.x, pvv.y).length(), 0.05)
+		var za: float = maxf((A - cp).dot(cf), 0.15)
+		var zb: float = maxf((B - cp).dot(cf), 0.15)
 		var strong: bool = _es[i] != 0
 		var k: float = DETAIL_K
 		if strong:
 			k = 1.0
-		var half: float = clampf(wpx * k * 0.5 * z / focal, 0.0003, 0.06)
-		var lat: Vector3 = _pv[i] * half
+		var unit: float = wpx * k * 0.5 / (focal * fore)
+		var ha: float = clampf(unit * za, 0.0002, 0.6)
+		var hb: float = clampf(unit * zb, 0.0002, 0.6)
 		var b: int = i * 4
-		_lp[b] = A - lat
-		_lp[b + 1] = A + lat
-		_lp[b + 2] = B + lat
-		_lp[b + 3] = B - lat
-		var fade: float = 1.0 - cue * 0.8 * clampf(z / span, 0.0, 1.0)
+		_lp[b] = A - pv * ha
+		_lp[b + 1] = A + pv * ha
+		_lp[b + 2] = B + pv * hb
+		_lp[b + 3] = B - pv * hb
+		var zm: float = (za + zb) * 0.5
+		var fade: float = 1.0 - cue * 0.8 * clampf(zm / span, 0.0, 1.0)
 		var alpha: float = fade
 		if not strong:
 			alpha = fade * inner * 0.9
@@ -255,7 +247,6 @@ static func tick(cam: Camera3D, delta: float) -> void:
 	_mi.mesh = _mesh()
 	for si in _mi.mesh.get_surface_count():
 		_mi.set_surface_override_material(si, null)
-
 
 static func from_json(path: String) -> Dictionary:
 	var res: Dictionary = {"ok": false, "why": "", "node": null,
@@ -500,7 +491,7 @@ static func from_json(path: String) -> Dictionary:
 				best = t
 		_spawn = Vector3(best.x, best.y, best.z)
 
-	_info = "частей %d · граней %d · рёбер %d (контур %d / деталь %d)" % [parts.size(), nf, ne, ns, ne - ns]
+	_info = "%s · частей %d · граней %d · рёбер %d (контур %d / деталь %d)" % [VER, parts.size(), nf, ne, ns, ne - ns]
 
 	var mi: MeshInstance3D = MeshInstance3D.new()
 	mi.name = "RoomMesh"
