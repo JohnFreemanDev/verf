@@ -7,7 +7,7 @@ const DETAIL_K: float = 0.63
 const CELL: float = 0.6
 const TICK: float = 0.10
 const WELD_MM: float = 1000.0
-const VER: String = "room v12"
+const VER: String = "room v13"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 
 var _mi: MeshInstance3D = null
@@ -107,6 +107,12 @@ func _v3(a: Variant) -> Vector3:
 	if arr.size() < 3:
 		return Vector3.ZERO
 	return Vector3(float(arr[0]), float(arr[1]), float(arr[2]))
+
+func _group_xf(gi: int) -> Transform3D:
+	if gi < 0 or gi >= _groups.size():
+		return Transform3D.IDENTITY
+	var gd: Dictionary = _groups[gi]
+	return Transform3D(Basis(Vector3.UP, float(gd.get("rot", 0.0))), _v3(gd.get("off", [0, 0, 0])))
 
 func _ch(x: float) -> float:
 	if x <= 0.04045:
@@ -469,9 +475,10 @@ func load_mesh(path: String) -> Dictionary:
 	var mx: Vector3 = Vector3(-1e18, -1e18, -1e18)
 	for p in parts:
 		var pd: Dictionary = p
+		var xf0 := _group_xf(int(pd.get("g", 0)))
 		var raw0: Array = pd.get("V", [])
 		for a in raw0:
-			var q: Vector3 = _v3(a)
+			var q: Vector3 = xf0 * _v3(a)
 			mn.x = minf(mn.x, q.x)
 			mn.y = minf(mn.y, q.y)
 			mn.z = minf(mn.z, q.z)
@@ -490,10 +497,11 @@ func load_mesh(path: String) -> Dictionary:
 
 	for p in parts:
 		var pd: Dictionary = p
+		var xf := _group_xf(int(pd.get("g", 0)))
 		var raw: Array = pd.get("V", [])
 		var V: Array[Vector3] = []
 		for a in raw:
-			V.append(_v3(a))
+			V.append(xf * _v3(a))
 		if V.is_empty():
 			continue
 		var F: Array = pd.get("F", [])
@@ -510,7 +518,7 @@ func load_mesh(path: String) -> Dictionary:
 				continue
 			var n: Vector3 = Vector3.ZERO
 			if fd.has("n"):
-				n = _v3(fd["n"])
+				n = xf.basis * _v3(fd["n"])
 			if n.length() < 0.5:
 				n = _newell(vs, raw)
 			var c: Vector3 = Vector3.ZERO
@@ -592,7 +600,7 @@ func load_mesh(path: String) -> Dictionary:
 			var N: Vector3 = Vector3.ZERO
 			if ea.size() > 3:
 				if typeof(ea[3]) == TYPE_ARRAY:
-					N = _v3(ea[3])
+					N = xf.basis * _v3(ea[3])
 			var key2: int = mini(ai, bi) * 1000000 + maxi(ai, bi)
 			var fs: Array = adj.get(key2, [])
 			if N.length() < 0.5:
@@ -693,8 +701,7 @@ func load_mesh(path: String) -> Dictionary:
 
 	var nav: Array = j.get("nav", [])
 	for gi in _groups.size():
-		var gd: Dictionary = _groups[gi]
-		var xf := Transform3D(Basis(Vector3.UP, float(gd.get("rot", 0.0))), _v3(gd.get("off", [0, 0, 0])))
+		var xf2 := _group_xf(gi)
 		if gi >= nav.size():
 			continue
 		var nd: Dictionary = nav[gi]
@@ -705,7 +712,7 @@ func load_mesh(path: String) -> Dictionary:
 			var ca: Array = cv
 			if ca.size() < 2:
 				continue
-			_cells_w.append(xf * Vector3(float(ca[0]) * CELL, 0.0, float(ca[1]) * CELL))
+			_cells_w.append(xf2 * Vector3(float(ca[0]) * CELL, 0.0, float(ca[1]) * CELL))
 		var ports: Array = nd.get("ports", [])
 		for pv in ports:
 			if typeof(pv) != TYPE_DICTIONARY:
@@ -714,10 +721,10 @@ func load_mesh(path: String) -> Dictionary:
 			_ports.append({
 				"gi": gi,
 				"d": String(pd2.get("d", "")),
-				"center": xf * _v3(pd2.get("center", [0, 0, 0])),
-				"n": (xf.basis * _v3(pd2.get("n", [0, 0, 1]))).normalized(),
-				"u": (xf.basis * _v3(pd2.get("U", [1, 0, 0]))).normalized(),
-				"v": (xf.basis * _v3(pd2.get("V", [0, 1, 0]))).normalized(),
+				"center": xf2 * _v3(pd2.get("center", [0, 0, 0])),
+				"n": (xf2.basis * _v3(pd2.get("n", [0, 0, 1]))).normalized(),
+				"u": (xf2.basis * _v3(pd2.get("U", [1, 0, 0]))).normalized(),
+				"v": (xf2.basis * _v3(pd2.get("V", [0, 1, 0]))).normalized(),
 				"bw": float(pd2.get("bw", 0.6)),
 				"bh": float(pd2.get("bh", 0.9)),
 				"kind": int(pd2.get("kind", 0))})
@@ -733,8 +740,8 @@ func load_mesh(path: String) -> Dictionary:
 				best = t
 		_spawn = Vector3(best.x, best.y, best.z)
 
-	_info = "%s · частей %d · граней %d · рёбер %d (контур %d / деталь %d) · дублей снято %d · портов %d · клеток %d" % [
-		VER, parts.size(), nf, ne, ns, ne - ns, dup, _ports.size(), _cells_w.size()]
+	_info = "%s · групп %d · частей %d · граней %d · рёбер %d (контур %d / деталь %d) · дублей %d · портов %d · клеток %d" % [
+		VER, _groups.size(), parts.size(), nf, ne, ns, ne - ns, dup, _ports.size(), _cells_w.size()]
 
 	name = "Room"
 	_mi = MeshInstance3D.new()
