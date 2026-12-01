@@ -6,7 +6,8 @@ const BASE_PX: float = 1.6
 const DETAIL_K: float = 0.63
 const CELL: float = 0.6
 const TICK: float = 0.10
-const VER: String = "room v11"
+const WELD_MM: float = 1000.0
+const VER: String = "room v12"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 
 var _mi: MeshInstance3D = null
@@ -484,6 +485,8 @@ func load_mesh(path: String) -> Dictionary:
 	var nf: int = 0
 	var ne: int = 0
 	var ns: int = 0
+	var dup: int = 0
+	var seen_edges: Dictionary = {}
 
 	for p in parts:
 		var pd: Dictionary = p
@@ -566,6 +569,21 @@ func load_mesh(path: String) -> Dictionary:
 			var dl: float = dv.length()
 			if dl < 1e-7:
 				continue
+
+			var qa := Vector3i(int(round(A.x * WELD_MM)), int(round(A.y * WELD_MM)), int(round(A.z * WELD_MM)))
+			var qb := Vector3i(int(round(B.x * WELD_MM)), int(round(B.y * WELD_MM)), int(round(B.z * WELD_MM)))
+			if qa == qb:
+				continue
+			var ka := "%d_%d_%d" % [qa.x, qa.y, qa.z]
+			var kb := "%d_%d_%d" % [qb.x, qb.y, qb.z]
+			var ekey := ka + "|" + kb
+			if ka > kb:
+				ekey = kb + "|" + ka
+			if seen_edges.has(ekey):
+				dup += 1
+				continue
+			seen_edges[ekey] = true
+
 			ne += 1
 			var d: Vector3 = dv / dl
 			var is_free: bool = false
@@ -715,8 +733,8 @@ func load_mesh(path: String) -> Dictionary:
 				best = t
 		_spawn = Vector3(best.x, best.y, best.z)
 
-	_info = "%s · частей %d · граней %d · рёбер %d (контур %d / деталь %d) · портов %d · клеток %d" % [
-		VER, parts.size(), nf, ne, ns, ne - ns, _ports.size(), _cells_w.size()]
+	_info = "%s · частей %d · граней %d · рёбер %d (контур %d / деталь %d) · дублей снято %d · портов %d · клеток %d" % [
+		VER, parts.size(), nf, ne, ns, ne - ns, dup, _ports.size(), _cells_w.size()]
 
 	name = "Room"
 	_mi = MeshInstance3D.new()

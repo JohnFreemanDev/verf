@@ -1,4 +1,4 @@
-// verf line v18
+// verf line v19
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -41,12 +41,12 @@ void vertex() {
 	vec4 vp = VIEW_MATRIX * vec4(P, 1.0);
 	float z = max(-vp.z, 0.15);
 	vec3 to_cam = CAMERA_POSITION_WORLD - P;
-	vec3 view_dir = to_cam;
-	float vl = length(view_dir);
-	if (vl > 1e-6) {
-		view_dir = view_dir / vl;
+	vec3 fwd = -to_cam;
+	float fl = length(fwd);
+	if (fl > 1e-6) {
+		fwd = fwd / fl;
 	} else {
-		view_dir = vec3(0.0, 0.0, 1.0);
+		fwd = vec3(0.0, 0.0, 1.0);
 	}
 
 	vec3 lat = cross(d, to_cam);
@@ -76,8 +76,12 @@ void vertex() {
 	float focal = max(abs(focal_px), 1.0);
 	float k = detail_k;
 	if (kind > 0.5) { k = 1.0; }
-	float cap = min(0.08, z * 0.004);
-	float hw = clamp(width_px * k * taper * 0.5 * z / focal, 0.0001, cap);
+	float hw = width_px * k * taper * 0.5 * z / focal;
+
+	float lz = abs(dot(lat, fwd));
+	float kcap = lz > 1e-3 ? 0.012 / lz : 1.0;
+	hw = min(hw, kcap);
+	hw = clamp(hw, 0.00005, min(0.08, z * 0.004));
 
 	if (debug_flat > 0.5) {
 		hw = 0.02;
@@ -88,7 +92,7 @@ void vertex() {
 
 	float zr = max(z - 2.0, 0.0) / 7.0;
 	float dens = 1.0 / (1.0 + zr * zr * density_comp);
-	float graze = clamp(abs(dot(nrm, view_dir)), 0.2, 1.0);
+	float graze = clamp(abs(dot(nrm, fwd)), 0.2, 1.0);
 	float phys = dens * (0.5 + 0.5 * graze);
 	float art = 1.0 / (1.0 + cue * 4.0 * zn * zn);
 	float br = phys * art;
