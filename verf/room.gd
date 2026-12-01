@@ -1,0 +1,522 @@
+class_name VerfRoom
+extends RefCounted
+
+const LIFT: float = 0.003
+const BASE_PX: float = 1.6
+const DETAIL_K: float = 0.63
+
+static var _mi: MeshInstance3D = null
+static var _ok: bool = false
+static var _spawn: Vector3 = Vector3.ZERO
+static var _info: String = "комната не собрана"
+static var _px: float = 0.0
+static var _upd: int = 0
+static var _acc: float = 0.0
+static var _force: bool = true
+static var _last_cam: Vector3 = Vector3(1e9, 1e9, 1e9)
+static var _last_fwd: Vector3 = Vector3.ZERO
+static var _last_fov: float = -1.0
+static var _last_vh: float = -1.0
+
+static var _hp: PackedVector3Array = PackedVector3Array()
+static var _ht: PackedFloat32Array = PackedFloat32Array()
+static var _hc: PackedColorArray = PackedColorArray()
+static var _fp: PackedVector3Array = PackedVector3Array()
+static var _fc: PackedColorArray = PackedColorArray()
+static var _ea: PackedVector3Array = PackedVector3Array()
+static var _eb: PackedVector3Array = PackedVector3Array()
+static var _pv: PackedVector3Array = PackedVector3Array()
+static var _es: PackedByteArray = PackedByteArray()
+static var _lp: PackedVector3Array = PackedVector3Array()
+static var _lc: PackedColorArray = PackedColorArray()
+static var _li: PackedInt32Array = PackedInt32Array()
+
+static var _mat_h: StandardMaterial3D = null
+static var _mat_f: StandardMaterial3D = null
+static var _mat_l: StandardMaterial3D = null
+
+
+static func stat() -> String:
+	return _info
+
+
+static func px_now() -> float:
+	return _px
+
+
+static func updates() -> int:
+	return _upd
+
+
+static func _v3(a: Variant) -> Vector3:
+	if typeof(a) != TYPE_ARRAY:
+		return Vector3.ZERO
+	var arr: Array = a
+	if arr.size() < 3:
+		return Vector3.ZERO
+	return Vector3(float(arr[0]), float(arr[1]), float(arr[2]))
+
+
+static func _ch(x: float) -> float:
+	if x <= 0.04045:
+		return x / 12.92
+	return pow((x + 0.055) / 1.055, 2.4)
+
+
+static func _s2l(c: Color) -> Color:
+	return Color(_ch(c.r), _ch(c.g), _ch(c.b), c.a)
+
+
+static func _scaled(c: Color, k: float) -> Color:
+	var l: Color = _s2l(c)
+	return Color(l.r * k, l.g * k, l.b * k, 1.0)
+
+
+static func _read(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return {}
+	var txt: String = f.get_as_text()
+	f.close()
+	var j: Variant = JSON.parse_string(txt)
+	if typeof(j) != TYPE_DICTIONARY:
+		return {}
+	return j as Dictionary
+
+
+static func _mk_mat(additive: bool) -> StandardMaterial3D:
+	var m: StandardMaterial3D = StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.vertex_color_use_as_albedo = true
+	m.albedo_color = Color(1, 1, 1, 1)
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	m.disable_ambient_light = true
+	m.metallic = 0.0
+	m.roughness = 1.0
+	if additive:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		m.set("disable_fog", true)
+	else:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+	return m
+
+
+static func _newell(vs: Array, V: Array) -> Vector3:
+	var cnt: int = vs.size()
+	if cnt < 3:
+		return Vector3.UP
+	var n: Vector3 = Vector3.ZERO
+	for i in cnt:
+		var a: Vector3 = _v3(V[int(vs[i])])
+		var b: Vector3 = _v3(V[int(vs[(i + 1) % cnt])])
+		n.x += (a.y - b.y) * (a.z + b.z)
+		n.y += (a.z - b.z) * (a.x + b.x)
+		n.z += (a.x - b.x) * (a.y + b.y)
+	if n.length() < 1e-7:
+		return Vector3.UP
+	return n.normalized()
+
+
+static func _colors() -> void:
+	var shell: float = clampf(float(Verf.P.get("shell", 0.8)), 0.05, 1.0)
+	var neon: float = clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0)
+	var facek: float = clampf(float(Verf.P.get("face", 0.55)), 0.0, 2.0)
+	var f: float = 0.45 + 0.55 * shell
+	var bg: Color = Verf.BG
+	var core: Color = Verf.CORE
+	for i in _ht.size():
+		var t: float = clampf(_ht[i] * f, 0.0, 0.96)
+		_hc[i] = _s2l(bg.lerp(core, t))
+	var fc: Color = _scaled(Verf.CORE.lerp(Verf.HOT, 0.5), neon * facek)
+	for i in _fp.size():
+		_fc[i] = fc
+
+
+static func _mesh() -> ArrayMesh:
+	var mesh: ArrayMesh = ArrayMesh.new()
+	if _hp.size() > 0:
+		var a: Array = []
+		a.resize(Mesh.ARRAY_MAX)
+		a[Mesh.ARRAY_VERTEX] = _hp
+		a[Mesh.ARRAY_COLOR] = _hc
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		mesh.surface_set_material(0, _mat_h)
+	if _fp.size() > 0:
+		var a2: Array = []
+		a2.resize(Mesh.ARRAY_MAX)
+		a2[Mesh.ARRAY_VERTEX] = _fp
+		a2[Mesh.ARRAY_COLOR] = _fc
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a2)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, _mat_f)
+	if _lp.size() > 0:
+		var a3: Array = []
+		a3.resize(Mesh.ARRAY_MAX)
+		a3[Mesh.ARRAY_VERTEX] = _lp
+		a3[Mesh.ARRAY_COLOR] = _lc
+		a3[Mesh.ARRAY_INDEX] = _li
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a3)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, _mat_l)
+	return mesh
+
+
+static func rebuild() -> void:
+	if not _ok:
+		return
+	if _mi == null:
+		return
+	if not is_instance_valid(_mi):
+		return
+	_colors()
+	_force = true
+	_mi.mesh = _mesh()
+	for si in _mi.mesh.get_surface_count():
+		_mi.set_surface_override_material(si, null)
+
+
+static func restyle() -> void:
+	rebuild()
+
+
+static func tick(cam: Camera3D, delta: float) -> void:
+	if not _ok:
+		return
+	if _mi == null or cam == null:
+		return
+	if not is_instance_valid(_mi):
+		return
+	_acc += delta
+	var cp: Vector3 = cam.global_position
+	var cf: Vector3 = -cam.global_transform.basis.z
+	var vh: float = float(Verf.view_size.y)
+	var dirty: bool = _force
+	if not dirty:
+		if cp.distance_to(_last_cam) > 0.015:
+			dirty = true
+		elif cf.dot(_last_fwd) < 0.99995:
+			dirty = true
+		elif absf(cam.fov - _last_fov) > 0.01:
+			dirty = true
+		elif absf(vh - _last_vh) > 0.5:
+			dirty = true
+	if not dirty:
+		return
+	if _acc < 0.08 and not _force:
+		return
+	_acc = 0.0
+	_force = false
+	_last_cam = cp
+	_last_fwd = cf
+	_last_fov = cam.fov
+	_last_vh = vh
+
+	var focal: float = vh / (2.0 * tan(deg_to_rad(cam.fov) * 0.5))
+	if focal < 1.0:
+		focal = 1.0
+	var wpx: float = clampf(float(Verf.P.get("width", 1.0)), 0.2, 6.0) * BASE_PX
+	_px = wpx
+	var inner: float = clampf(float(Verf.P.get("inner", 0.59)), 0.0, 1.0)
+	var neon: float = clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0)
+	var cue: float = clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0)
+	var span: float = maxf(2.0, float(Verf.P.get("fog", 17.0)))
+	var lc: Color = _scaled(Verf.CORE.lerp(Verf.HOT, 0.35), neon)
+
+	var n: int = _ea.size()
+	for i in n:
+		var A: Vector3 = _ea[i]
+		var B: Vector3 = _eb[i]
+		var mid: Vector3 = (A + B) * 0.5
+		var z: float = maxf((mid - cp).dot(cf), 0.15)
+		var strong: bool = _es[i] != 0
+		var k: float = DETAIL_K
+		if strong:
+			k = 1.0
+		var half: float = clampf(wpx * k * 0.5 * z / focal, 0.0003, 0.06)
+		var lat: Vector3 = _pv[i] * half
+		var b: int = i * 4
+		_lp[b] = A - lat
+		_lp[b + 1] = A + lat
+		_lp[b + 2] = B + lat
+		_lp[b + 3] = B - lat
+		var fade: float = 1.0 - cue * 0.8 * clampf(z / span, 0.0, 1.0)
+		var alpha: float = fade
+		if not strong:
+			alpha = fade * inner * 0.9
+		var c: Color = Color(lc.r, lc.g, lc.b, clampf(alpha, 0.0, 1.0))
+		_lc[b] = c
+		_lc[b + 1] = c
+		_lc[b + 2] = c
+		_lc[b + 3] = c
+	_upd += 1
+	_mi.mesh = _mesh()
+	for si in _mi.mesh.get_surface_count():
+		_mi.set_surface_override_material(si, null)
+
+
+static func from_json(path: String) -> Dictionary:
+	var res: Dictionary = {"ok": false, "why": "", "node": null,
+		"faces": PackedVector3Array(), "spawn": Vector3.ZERO, "info": ""}
+	var j: Dictionary = _read(path)
+	if j.is_empty():
+		res["why"] = "не читается " + path
+		return res
+	var parts: Array = j.get("parts", [])
+	if parts.is_empty():
+		res["why"] = "в json нет массива parts"
+		return res
+
+	_hp = PackedVector3Array()
+	_ht = PackedFloat32Array()
+	_fp = PackedVector3Array()
+	_ea = PackedVector3Array()
+	_eb = PackedVector3Array()
+	_pv = PackedVector3Array()
+	_es = PackedByteArray()
+
+	var ld: Vector3 = Vector3(-0.42, 0.78, -0.46).normalized()
+	var tiles: Array[Vector3] = []
+	var mn: Vector3 = Vector3(1e18, 1e18, 1e18)
+	var mx: Vector3 = Vector3(-1e18, -1e18, -1e18)
+
+	for p in parts:
+		var pd: Dictionary = p
+		var raw0: Array = pd.get("V", [])
+		for a in raw0:
+			var q: Vector3 = _v3(a)
+			mn.x = minf(mn.x, q.x)
+			mn.y = minf(mn.y, q.y)
+			mn.z = minf(mn.z, q.z)
+			mx.x = maxf(mx.x, q.x)
+			mx.y = maxf(mx.y, q.y)
+			mx.z = maxf(mx.z, q.z)
+	if mn.x > mx.x:
+		res["why"] = "геометрия пуста"
+		return res
+	var maxd: float = maxf(mx.x - mn.x, maxf(mx.y - mn.y, mx.z - mn.z))
+	var nf: int = 0
+	var ne: int = 0
+	var ns: int = 0
+
+	for p in parts:
+		var pd: Dictionary = p
+		var raw: Array = pd.get("V", [])
+		var V: Array[Vector3] = []
+		for a in raw:
+			V.append(_v3(a))
+		if V.is_empty():
+			continue
+		var F: Array = pd.get("F", [])
+		var E: Array = pd.get("E", [])
+		var FN: Array[Vector3] = []
+		var FC: Array[Vector3] = []
+
+		for f in F:
+			var fd: Dictionary = f
+			var vs: Array = fd.get("v", [])
+			if vs.size() < 3:
+				FN.append(Vector3.UP)
+				FC.append(Vector3.ZERO)
+				continue
+			var n: Vector3 = Vector3.ZERO
+			if fd.has("n"):
+				n = _v3(fd["n"])
+			if n.length() < 0.5:
+				n = _newell(vs, raw)
+			var c: Vector3 = Vector3.ZERO
+			for i in vs:
+				c += V[int(i)]
+			c /= float(vs.size())
+			FN.append(n)
+			FC.append(c)
+			nf += 1
+			var em: int = int(fd.get("em", 0))
+			var gl: int = int(fd.get("glass", 0))
+			var gt: int = int(fd.get("gate", 0))
+			var glow: bool = em != 0 or gl != 0 or gt != 0
+			if not glow:
+				if n.y > 0.85 and c.y > -0.03 and c.y < 0.06:
+					tiles.append(c)
+			var lam: float = clampf(n.dot(ld) * 0.5 + 0.5, 0.0, 1.0)
+			var tone: float = 0.30 + 0.42 * lam
+			for i in range(1, vs.size() - 1):
+				var tri: Array = [0, i, i + 1]
+				for kk in tri:
+					var q2: Vector3 = V[int(vs[int(kk)])]
+					if glow:
+						_fp.append(q2 + n * LIFT)
+					else:
+						_hp.append(q2)
+						_ht.append(tone)
+
+		var adj: Dictionary = {}
+		for fi in F.size():
+			var fd2: Dictionary = F[fi]
+			var vs2: Array = fd2.get("v", [])
+			var cnt2: int = vs2.size()
+			for i in cnt2:
+				var a2: int = int(vs2[i])
+				var b2: int = int(vs2[(i + 1) % cnt2])
+				var key: int = mini(a2, b2) * 1000000 + maxi(a2, b2)
+				if not adj.has(key):
+					adj[key] = []
+				var lst: Array = adj[key]
+				lst.append(fi)
+
+		for e in E:
+			if typeof(e) != TYPE_ARRAY:
+				continue
+			var ea: Array = e
+			if ea.size() < 2:
+				continue
+			var ai: int = int(ea[0])
+			var bi: int = int(ea[1])
+			if ai >= V.size() or bi >= V.size():
+				continue
+			var A: Vector3 = V[ai]
+			var B: Vector3 = V[bi]
+			var dv: Vector3 = B - A
+			var dl: float = dv.length()
+			if dl < 1e-7:
+				continue
+			ne += 1
+			var d: Vector3 = dv / dl
+			var is_free: bool = false
+			if ea.size() > 2:
+				is_free = int(ea[2]) != 0
+			var N: Vector3 = Vector3.ZERO
+			if ea.size() > 3:
+				if typeof(ea[3]) == TYPE_ARRAY:
+					N = _v3(ea[3])
+			var key2: int = mini(ai, bi) * 1000000 + maxi(ai, bi)
+			var fs: Array = adj.get(key2, [])
+			if N.length() < 0.5:
+				if fs.size() == 1:
+					N = FN[int(fs[0])]
+				elif fs.size() >= 2:
+					var n1: Vector3 = FN[int(fs[0])]
+					var n2: Vector3 = FN[int(fs[1])]
+					if n1.dot(n2) >= 0.4:
+						N = (n1 + n2).normalized()
+					else:
+						N = n1
+			if N.length() < 0.5 and is_free:
+				var mid0: Vector3 = (A + B) * 0.5
+				var tol: float = maxf(maxd * 0.0005, dl * 0.02)
+				var bd: float = 1e18
+				var lim: int = mini(F.size(), 160)
+				for fi2 in lim:
+					var nn: Vector3 = FN[fi2]
+					var cc0: Vector3 = FC[fi2]
+					if absf(nn.dot(A - cc0)) > tol:
+						continue
+					if absf(nn.dot(B - cc0)) > tol:
+						continue
+					if absf(nn.dot(dv)) > dl * 0.05:
+						continue
+					var dd: float = cc0.distance_to(mid0)
+					if dd < bd:
+						bd = dd
+						N = nn
+			var pv: Vector3 = Vector3.ZERO
+			if N.length() > 0.5:
+				pv = d.cross(N)
+			if pv.length() < 1e-4:
+				var ref: Vector3 = Vector3.UP
+				if absf(d.y) >= 0.9:
+					ref = Vector3.RIGHT
+				pv = d.cross(ref)
+			if pv.length() < 1e-6:
+				continue
+			pv = pv.normalized()
+			if N.length() < 0.5:
+				N = pv.cross(d).normalized()
+
+			var strong: bool = true
+			if is_free:
+				strong = false
+			elif fs.size() >= 2:
+				var m1: Vector3 = FN[int(fs[0])]
+				var m2: Vector3 = FN[int(fs[1])]
+				strong = m1.dot(m2) < 0.4
+			if strong:
+				ns += 1
+
+			var up: Vector3 = N.normalized() * LIFT
+			_ea.append(A + up)
+			_eb.append(B + up)
+			_pv.append(pv)
+			if strong:
+				_es.append(1)
+			else:
+				_es.append(0)
+
+	if _hp.is_empty() and _ea.is_empty():
+		res["why"] = "ни одной грани не собралось"
+		return res
+
+	var n: int = _ea.size()
+	_lp.resize(n * 4)
+	_lc.resize(n * 4)
+	_li.resize(n * 6)
+	for i in n:
+		var lat: Vector3 = _pv[i] * 0.004
+		var b: int = i * 4
+		_lp[b] = _ea[i] - lat
+		_lp[b + 1] = _ea[i] + lat
+		_lp[b + 2] = _eb[i] + lat
+		_lp[b + 3] = _eb[i] - lat
+		var c: Color = Color(1.0, 0.4, 0.5, 1.0)
+		_lc[b] = c
+		_lc[b + 1] = c
+		_lc[b + 2] = c
+		_lc[b + 3] = c
+		var q: int = i * 6
+		_li[q] = b
+		_li[q + 1] = b + 1
+		_li[q + 2] = b + 2
+		_li[q + 3] = b
+		_li[q + 4] = b + 2
+		_li[q + 5] = b + 3
+
+	_hc.resize(_ht.size())
+	_fc.resize(_fp.size())
+	_mat_h = _mk_mat(false)
+	_mat_f = _mk_mat(true)
+	_mat_l = _mk_mat(true)
+	_colors()
+
+	_spawn = Vector3((mn.x + mx.x) * 0.5, 0.0, (mn.z + mx.z) * 0.5)
+	if not tiles.is_empty():
+		var best: Vector3 = tiles[0]
+		var bd2: float = 1e18
+		for t in tiles:
+			var d2: float = Vector2(t.x - _spawn.x, t.z - _spawn.z).length_squared()
+			if d2 < bd2:
+				bd2 = d2
+				best = t
+		_spawn = Vector3(best.x, best.y, best.z)
+
+	_info = "частей %d · граней %d · рёбер %d (контур %d / деталь %d)" % [parts.size(), nf, ne, ns, ne - ns]
+
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.name = "RoomMesh"
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var root: Node3D = Node3D.new()
+	root.name = "Room"
+	root.add_child(mi)
+	_mi = mi
+	_ok = true
+	_force = true
+	_upd = 0
+	mi.mesh = _mesh()
+
+	res["ok"] = true
+	res["node"] = root
+	res["faces"] = _hp
+	res["spawn"] = _spawn
+	res["info"] = _info
+	return res
