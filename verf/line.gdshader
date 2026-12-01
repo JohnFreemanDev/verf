@@ -1,8 +1,9 @@
-// verf line v15
+// verf line v16
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
 uniform vec2 res = vec2(2560.0, 1440.0);
+uniform float focal_px = 1028.0;
 uniform float width_px = 3.2;
 uniform float detail_k = 0.63;
 uniform float inner = 0.59;
@@ -57,10 +58,11 @@ void vertex() {
 	}
 	if (dot(nrm, to_cam) < 0.0) { nrm = -nrm; }
 
-	float focal = max(res.y * 0.5 * PROJECTION_MATRIX[1][1], 1.0);
+	float focal = max(abs(focal_px), 1.0);
 	float k = detail_k;
 	if (kind > 0.5) { k = 1.0; }
-	float hw = clamp(width_px * k * 0.5 * z / focal, 0.0002, 0.08);
+	float cap = min(0.08, z * 0.004);
+	float hw = clamp(width_px * k * 0.5 * z / focal, 0.0002, cap);
 
 	if (debug_flat > 0.5) {
 		hw = 0.02;

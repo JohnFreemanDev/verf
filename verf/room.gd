@@ -6,7 +6,7 @@ const BASE_PX: float = 1.6
 const DETAIL_K: float = 0.63
 const CELL: float = 0.6
 const TICK: float = 0.10
-const VER: String = "room v10"
+const VER: String = "room v11"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 
 var _mi: MeshInstance3D = null
@@ -25,6 +25,7 @@ var _last_fov: float = -1.0
 var _last_vh: float = -1.0
 var _last_ss: float = -1.0
 var _last_vs: Vector2 = Vector2.ZERO
+var _last_focal: float = -1.0
 
 var _hp: PackedVector3Array = PackedVector3Array()
 var _ht: PackedFloat32Array = PackedFloat32Array()
@@ -183,12 +184,18 @@ func _colors() -> void:
 	for i in _fp.size():
 		_fc[i] = fc
 
+func _focal_now(ss: float) -> float:
+	var vh: float = maxf(Verf.view_size.y * ss, 1.0)
+	return vh / (2.0 * tan(deg_to_rad(70.0) * 0.5))
+
 func _push_gpu() -> void:
 	if _mat_gpu == null:
 		return
 	var ss: float = clampf(float(Verf.P.get("ss", 2.0)), 0.5, 3.0)
 	var wpx: float = clampf(float(Verf.P.get("width", 1.0)), 0.2, 6.0) * BASE_PX
+	var focal: float = _focal_now(ss)
 	_mat_gpu.set_shader_parameter("res", Verf.view_size * ss)
+	_mat_gpu.set_shader_parameter("focal_px", focal)
 	_mat_gpu.set_shader_parameter("width_px", wpx * ss)
 	_mat_gpu.set_shader_parameter("detail_k", DETAIL_K)
 	_mat_gpu.set_shader_parameter("inner", clampf(float(Verf.P.get("inner", 0.59)), 0.0, 1.0))
@@ -198,6 +205,7 @@ func _push_gpu() -> void:
 	_mat_gpu.set_shader_parameter("line_col", _lin(Verf.CORE.lerp(Verf.HOT, 0.35)))
 	_last_ss = ss
 	_last_vs = Verf.view_size
+	_last_focal = focal
 
 func _mesh_static() -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
@@ -330,17 +338,21 @@ func tick_lines(cam: Camera3D, delta: float) -> void:
 		var ss: float = clampf(float(Verf.P.get("ss", 2.0)), 0.5, 3.0)
 		_px = clampf(float(Verf.P.get("width", 1.0)), 0.2, 6.0) * BASE_PX
 		if _mat_gpu != null:
-			if absf(ss - _last_ss) > 0.001 or Verf.view_size.distance_to(_last_vs) > 0.5:
+			var vh: float = maxf(Verf.view_size.y * ss, 1.0)
+			var focal: float = vh / (2.0 * tan(deg_to_rad(cam.fov) * 0.5))
+			if absf(ss - _last_ss) > 0.001 or Verf.view_size.distance_to(_last_vs) > 0.5 or absf(focal - _last_focal) > 0.5:
 				_last_ss = ss
 				_last_vs = Verf.view_size
+				_last_focal = focal
 				_mat_gpu.set_shader_parameter("res", Verf.view_size * ss)
+				_mat_gpu.set_shader_parameter("focal_px", focal)
 				_mat_gpu.set_shader_parameter("width_px", _px * ss)
 		return
 	_acc += delta
 	var cp: Vector3 = cam.global_position
 	var cf: Vector3 = -cam.global_transform.basis.z
 	var cu: Vector3 = cam.global_transform.basis.y
-	var vh: float = float(Verf.view_size.y)
+	var vh2: float = float(Verf.view_size.y)
 	var dirty: bool = _force
 	if not dirty:
 		if cp.distance_to(_last_cam) > 0.02:
@@ -349,7 +361,7 @@ func tick_lines(cam: Camera3D, delta: float) -> void:
 			dirty = true
 		elif absf(cam.fov - _last_fov) > 0.01:
 			dirty = true
-		elif absf(vh - _last_vh) > 0.5:
+		elif absf(vh2 - _last_vh) > 0.5:
 			dirty = true
 	if not dirty:
 		return
@@ -360,11 +372,11 @@ func tick_lines(cam: Camera3D, delta: float) -> void:
 	_last_cam = cp
 	_last_fwd = cf
 	_last_fov = cam.fov
-	_last_vh = vh
+	_last_vh = vh2
 
-	var focal: float = vh / (2.0 * tan(deg_to_rad(cam.fov) * 0.5))
-	if focal < 1.0:
-		focal = 1.0
+	var focal2: float = vh2 / (2.0 * tan(deg_to_rad(cam.fov) * 0.5))
+	if focal2 < 1.0:
+		focal2 = 1.0
 	var wpx: float = clampf(float(Verf.P.get("width", 1.0)), 0.2, 6.0) * BASE_PX
 	_px = wpx
 	var inner: float = clampf(float(Verf.P.get("inner", 0.59)), 0.0, 1.0)
@@ -401,7 +413,7 @@ func tick_lines(cam: Camera3D, delta: float) -> void:
 		var k: float = DETAIL_K
 		if strong:
 			k = 1.0
-		var unit: float = wpx * k * 0.5 / focal
+		var unit: float = wpx * k * 0.5 / focal2
 		var ha: float = clampf(unit * za, 0.0002, 0.08)
 		var hb: float = clampf(unit * zb, 0.0002, 0.08)
 		var ca: Vector3 = A + nn * (LIFT + ha * 0.85)
