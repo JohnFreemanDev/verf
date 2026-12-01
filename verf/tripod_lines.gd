@@ -1,15 +1,17 @@
 class_name TripodLines
 extends RefCounted
 
-const VER: String = "tripod-lines v1"
+const VER: String = "tripod-lines v2"
 const BASE_PX: float = 1.6
 const LIFT: float = 0.0015
 const SHARP: float = 0.90
 const WELD: float = 8192.0
+const MATCH_TOL: float = 0.0025
 
 static var _items: Array = []
 static var _mat: StandardMaterial3D = null
 static var _edges: int = 0
+static var _wire: int = 0
 static var _upd: int = 0
 static var _force: bool = true
 static var _last_cam: Vector3 = Vector3(1e9, 1e9, 1e9)
@@ -18,7 +20,7 @@ static var _last_fov: float = -1.0
 static var _last_vh: float = -1.0
 
 static func stat() -> String:
-	return "%s · частей %d · рёбер %d · пересчётов %d" % [VER, _items.size(), _edges, _upd]
+	return "%s · частей %d · рёбер %d (проволока %d) · пересчётов %d" % [VER, _items.size(), _edges, _wire, _upd]
 
 static func clear() -> void:
 	for it in _items:
@@ -28,8 +30,132 @@ static func clear() -> void:
 			rib.queue_free()
 	_items = []
 	_edges = 0
+	_wire = 0
 	_upd = 0
 	_force = true
+
+static func _wid(weld: Dictionary, pts: Array, p: Vector3) -> int:
+	var key := Vector3i(int(round(p.x * WELD)), int(round(p.y * WELD)), int(round(p.z * WELD)))
+	if weld.has(key):
+		return int(weld[key])
+	var nid: int = pts.size()
+	weld[key] = nid
+	pts.append(p)
+	return nid
+
+static func _quad_line(pts: Array) -> Dictionary:
+	var u: Array[Vector3] = []
+	for pv in pts:
+		var p: Vector3 = pv
+		var dup: bool = false
+		for q in u:
+			if p.distance_to(q) < 0.00002:
+				dup = true
+				break
+		if not dup:
+			u.append(p)
+	var n: int = u.size()
+	if n < 2:
+		return {}
+	var A: Vector3 = u[0]
+	var B: Vector3 = u[1]
+	var N: Vector3 = Vector3.ZERO
+	if n == 4:
+		var bi: int = 0
+		var bj: int = 1
+		var bd: float = 1e18
+		for i in 4:
+			for j in range(i + 1, 4):
+				var dd: float = u[i].distance_to(u[j])
+				if dd < bd:
+					bd = dd
+					bi = i
+					bj = j
+		var r0: Vector3 = Vector3.ZERO
+		var r1: Vector3 = Vector3.ZERO
+		var got: int = 0
+		for i in 4:
+			if i == bi or i == bj:
+				continue
+			if got == 0:
+				r0 = u[i]
+			else:
+				r1 = u[i]
+			got += 1
+		A = (u[bi] + u[bj]) * 0.5
+		B = (r0 + r1) * 0.5
+		N = (u[bi] - u[bj]).cross(B - A)
+	elif n > 2:
+		var li: int = 0
+		var lj: int = 1
+		var ld: float = -1.0
+		for i in n:
+			for j in range(i + 1, n):
+				var d2: float = u[i].distance_to(u[j])
+				if d2 > ld:
+					ld = d2
+					li = i
+					lj = j
+		A = u[li]
+		B = u[lj]
+	var dv: Vector3 = B - A
+	if dv.length() < 0.00001:
+		return {}
+	if N.length() < 0.0000001:
+		N = dv.cross(Vector3.UP)
+		if N.length() < 0.0000001:
+			N = dv.cross(Vector3.RIGHT)
+	if N.length() < 0.0000001:
+		N = Vector3.UP
+	return {"a": A, "b": B, "n": N.normalized()}
+
+static func _ribbon_segments(src: Mesh) -> Array:
+	var out: Array = []
+	for si in src.get_surface_count():
+		if src.surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
+			continue
+		var sarr: Array = src.surface_get_arrays(si)
+		if sarr[Mesh.ARRAY_NORMAL] != null:
+			continue
+		var vs: PackedVector3Array = sarr[Mesh.ARRAY_VERTEX]
+		if vs.size() < 3:
+			continue
+		var iraw: Variant = sarr[Mesh.ARRAY_INDEX]
+		var idx := PackedInt32Array()
+		if iraw != null:
+			idx = iraw
+		else:
+			idx.resize(vs.size())
+			for i in vs.size():
+				idx[i] = i
+		var t: int = 0
+		while t + 5 < idx.size():
+			var pts: Array = []
+			for k in 6:
+				pts.append(vs[idx[t + k]])
+			var seg: Dictionary = _quad_line(pts)
+			if not seg.is_empty():
+				out.append(seg)
+			t += 6
+		while t + 2 < idx.size():
+			var pts3: Array = [vs[idx[t]], vs[idx[t + 1]], vs[idx[t + 2]]]
+			var seg3: Dictionary = _quad_line(pts3)
+			if not seg3.is_empty():
+				out.append(seg3)
+			t += 3
+	return out
+
+static func _match_edge(ha: PackedVector3Array, hb: PackedVector3Array, A: Vector3, B: Vector3) -> int:
+	for i in ha.size():
+		var p: Vector3 = ha[i]
+		if p.distance_to(A) > MATCH_TOL and p.distance_to(B) > MATCH_TOL:
+			continue
+		var q: Vector3 = hb[i]
+		if p.distance_to(A) <= MATCH_TOL and q.distance_to(B) <= MATCH_TOL:
+			return i
+		if p.distance_to(B) <= MATCH_TOL and q.distance_to(A) <= MATCH_TOL:
+			return i
+	return -1
 
 static func attach(root: Node3D) -> void:
 	clear()
@@ -46,7 +172,7 @@ static func attach(root: Node3D) -> void:
 		if src == null:
 			continue
 		var weld: Dictionary = {}
-		var pts: Array[Vector3] = []
+		var pts: Array = []
 		var emap: Dictionary = {}
 		for si in src.get_surface_count():
 			if src.surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
@@ -73,15 +199,7 @@ static func attach(root: Node3D) -> void:
 				fn = fn.normalized()
 				var ids: Array[int] = []
 				for c in 3:
-					var q: Vector3 = p[c]
-					var key3 := Vector3i(int(round(q.x * WELD)), int(round(q.y * WELD)), int(round(q.z * WELD)))
-					if weld.has(key3):
-						ids.append(int(weld[key3]))
-					else:
-						var nid: int = pts.size()
-						weld[key3] = nid
-						pts.append(q)
-						ids.append(nid)
+					ids.append(_wid(weld, pts, p[c]))
 				for c in 3:
 					var a: int = ids[c]
 					var b: int = ids[(c + 1) % 3]
@@ -108,6 +226,17 @@ static func attach(root: Node3D) -> void:
 				ea.append(rec["a"])
 				eb.append(rec["b"])
 				en.append(rec["n"])
+		var segs: Array = _ribbon_segments(src)
+		for sv in segs:
+			var seg: Dictionary = sv
+			var A: Vector3 = seg["a"]
+			var B: Vector3 = seg["b"]
+			if _match_edge(ea, eb, A, B) >= 0:
+				continue
+			ea.append(A)
+			eb.append(B)
+			en.append(seg["n"])
+			_wire += 1
 		if ea.is_empty():
 			continue
 		var rib := MeshInstance3D.new()
