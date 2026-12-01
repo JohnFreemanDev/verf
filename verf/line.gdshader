@@ -1,4 +1,4 @@
-// verf line v16
+// verf line v17
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -58,11 +58,17 @@ void vertex() {
 	}
 	if (dot(nrm, to_cam) < 0.0) { nrm = -nrm; }
 
+	float span = max(fog_span, 0.5);
+	float dep = clamp(z / span, 0.0, 1.0);
+
+	float taper = 0.72 - 0.28 * dep;
+	if (kind > 0.5) { taper = 1.15 - 0.45 * dep; }
+
 	float focal = max(abs(focal_px), 1.0);
 	float k = detail_k;
 	if (kind > 0.5) { k = 1.0; }
 	float cap = min(0.08, z * 0.004);
-	float hw = clamp(width_px * k * 0.5 * z / focal, 0.0002, cap);
+	float hw = clamp(width_px * k * taper * 0.5 * z / focal, 0.0001, cap);
 
 	if (debug_flat > 0.5) {
 		hw = 0.02;
@@ -71,11 +77,12 @@ void vertex() {
 	VERTEX = P + nrm * (0.004 + hw * 0.85) + lat * (side * hw);
 	NORMAL = nrm;
 
-	float fade = 1.0 - cue * 0.8 * clamp(z / max(fog_span, 0.5), 0.0, 1.0);
+	float zn = z / span;
+	float br = 1.0 / (1.0 + cue * 6.0 * zn * zn);
 	if (kind > 0.5) {
-		v_a = fade;
+		v_a = br;
 	} else {
-		v_a = fade * inner * 0.9;
+		v_a = br * inner * 0.9 / (1.0 + 2.0 * dep);
 	}
 	if (debug_flat > 0.5) { v_a = 1.0; }
 }
