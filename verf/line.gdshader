@@ -1,4 +1,4 @@
-// verf line v13 · TEST ALBEDO
+// verf line v14
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -10,7 +10,7 @@ uniform float cue = 0.52;
 uniform float fog_span = 17.0;
 uniform float strength = 1.15;
 uniform vec3 line_col = vec3(1.0, 0.1, 0.15);
-uniform float debug_flat = 1.0;
+uniform float debug_flat = 0.0;
 
 varying float v_a;
 
