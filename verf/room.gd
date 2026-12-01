@@ -6,11 +6,13 @@ const BASE_PX: float = 1.6
 const DETAIL_K: float = 0.63
 const CELL: float = 0.6
 const TICK: float = 0.10
-const VER: String = "room v6"
+const VER: String = "room v7"
+const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 
 var _mi: MeshInstance3D = null
 var _ml: MeshInstance3D = null
 var _ok: bool = false
+var _gpu: bool = true
 var _spawn: Vector3 = Vector3.ZERO
 var _info: String = "комната не собрана"
 var _px: float = 0.0
@@ -21,6 +23,8 @@ var _last_cam: Vector3 = Vector3(1e9, 1e9, 1e9)
 var _last_fwd: Vector3 = Vector3.ZERO
 var _last_fov: float = -1.0
 var _last_vh: float = -1.0
+var _last_ss: float = -1.0
+var _last_vs: Vector2 = Vector2.ZERO
 
 var _hp: PackedVector3Array = PackedVector3Array()
 var _ht: PackedFloat32Array = PackedFloat32Array()
@@ -38,6 +42,7 @@ var _li: PackedInt32Array = PackedInt32Array()
 var _mat_h: StandardMaterial3D = null
 var _mat_f: StandardMaterial3D = null
 var _mat_l: StandardMaterial3D = null
+var _mat_gpu: ShaderMaterial = null
 
 var _groups: Array = []
 var _ports: Array = []
@@ -54,7 +59,7 @@ static func from_json(path: String) -> Dictionary:
 
 static func stat() -> String:
 	if current != null and is_instance_valid(current):
-		return current._info
+		return current._info + (" · линия GPU" if current._gpu else " · линия CPU")
 	return "комната не собрана"
 
 static func px_now() -> float:
@@ -85,6 +90,14 @@ static func cells_world() -> PackedVector3Array:
 		return current._cells_w
 	return PackedVector3Array()
 
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.physical_keycode == KEY_G:
+			_gpu = not _gpu
+			_force = true
+			rebuild()
+			print("[ВЕРФЬ] линия комнаты: ", "GPU" if _gpu else "CPU")
+
 func _v3(a: Variant) -> Vector3:
 	if typeof(a) != TYPE_ARRAY:
 		return Vector3.ZERO
@@ -104,6 +117,10 @@ func _s2l(c: Color) -> Color:
 func _scaled(c: Color, k: float) -> Color:
 	var l: Color = _s2l(c)
 	return Color(l.r * k, l.g * k, l.b * k, 1.0)
+
+func _lin(c: Color) -> Vector3:
+	var l: Color = _s2l(c)
+	return Vector3(l.r, l.g, l.b)
 
 func _read(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
@@ -166,6 +183,24 @@ func _colors() -> void:
 	for i in _fp.size():
 		_fc[i] = fc
 
+func _push_gpu() -> void:
+	if _mat_gpu == null:
+		return
+	var ss: float = clampf(float(Verf.P.get("ss", 2.0)), 0.5, 3.0)
+	var wpx: float = clampf(float(Verf.P.get("width", 1.0)), 0.2, 6.0) * BASE_PX
+	_mat_gpu.set_shader_parameter("res", Verf.view_size * ss)
+	_mat_gpu.set_shader_parameter("width_px", wpx * ss)
+	_mat_gpu.set_shader_parameter("halo", clampf(float(Verf.P.get("halo", 0.0)), 0.0, 2.0))
+	_mat_gpu.set_shader_parameter("inner", clampf(float(Verf.P.get("inner", 0.59)), 0.0, 1.0))
+	_mat_gpu.set_shader_parameter("cue", clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0))
+	_mat_gpu.set_shader_parameter("fog_span", maxf(2.0, float(Verf.P.get("fog", 17.0))))
+	_mat_gpu.set_shader_parameter("strength", clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0))
+	_mat_gpu.set_shader_parameter("core", _lin(Verf.CORE))
+	_mat_gpu.set_shader_parameter("hot", _lin(Verf.HOT))
+	_mat_gpu.set_shader_parameter("glow", _lin(Verf.GLOW))
+	_last_ss = ss
+	_last_vs = Verf.view_size
+
 func _mesh_static() -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
 	if _hp.size() > 0:
@@ -196,11 +231,73 @@ func _mesh_lines() -> ArrayMesh:
 		mesh.surface_set_material(0, _mat_l)
 	return mesh
 
+func _mesh_gpu() -> ArrayMesh:
+	var mesh: ArrayMesh = ArrayMesh.new()
+	var n: int = _ea.size()
+	if n == 0:
+		return mesh
+	var vp := PackedVector3Array()
+	var vn := PackedVector3Array()
+	var vu := PackedVector2Array()
+	var vc := PackedFloat32Array()
+	var vi := PackedInt32Array()
+	vp.resize(n * 4)
+	vn.resize(n * 4)
+	vu.resize(n * 4)
+	vc.resize(n * 16)
+	vi.resize(n * 6)
+	for i in n:
+		var A: Vector3 = _ea[i]
+		var B: Vector3 = _eb[i]
+		var N: Vector3 = _en[i]
+		var kind: float = 1.0 if _es[i] != 0 else 0.0
+		var b: int = i * 4
+		for k in 4:
+			vp[b + k] = A
+			vn[b + k] = N
+			var o: int = (b + k) * 4
+			vc[o] = B.x
+			vc[o + 1] = B.y
+			vc[o + 2] = B.z
+			vc[o + 3] = kind
+		vu[b] = Vector2(0.0, -1.0)
+		vu[b + 1] = Vector2(0.0, 1.0)
+		vu[b + 2] = Vector2(1.0, 1.0)
+		vu[b + 3] = Vector2(1.0, -1.0)
+		var q: int = i * 6
+		vi[q] = b
+		vi[q + 1] = b + 1
+		vi[q + 2] = b + 2
+		vi[q + 3] = b
+		vi[q + 4] = b + 2
+		vi[q + 5] = b + 3
+	var a: Array = []
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = vp
+	a[Mesh.ARRAY_NORMAL] = vn
+	a[Mesh.ARRAY_TEX_UV] = vu
+	a[Mesh.ARRAY_CUSTOM0] = vc
+	a[Mesh.ARRAY_INDEX] = vi
+	var flags: int = Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, flags)
+	mesh.surface_set_material(0, _mat_gpu)
+	return mesh
+
 func _clear_overrides(mi: MeshInstance3D) -> void:
 	if mi == null or mi.mesh == null:
 		return
 	for si in mi.mesh.get_surface_count():
 		mi.set_surface_override_material(si, null)
+
+func _apply_lines() -> void:
+	if _ml == null or not is_instance_valid(_ml):
+		return
+	if _gpu:
+		_push_gpu()
+		_ml.mesh = _mesh_gpu()
+	else:
+		_ml.mesh = _mesh_lines()
+	_clear_overrides(_ml)
 
 func rebuild() -> void:
 	if not _ok:
@@ -211,9 +308,7 @@ func rebuild() -> void:
 	_force = true
 	_mi.mesh = _mesh_static()
 	_clear_overrides(_mi)
-	if _ml != null and is_instance_valid(_ml):
-		_ml.mesh = _mesh_lines()
-		_clear_overrides(_ml)
+	_apply_lines()
 
 func tick_lines(cam: Camera3D, delta: float) -> void:
 	if not _ok:
@@ -223,6 +318,16 @@ func tick_lines(cam: Camera3D, delta: float) -> void:
 	if not is_instance_valid(_ml):
 		return
 	if not is_inside_tree():
+		return
+	if _gpu:
+		var ss: float = clampf(float(Verf.P.get("ss", 2.0)), 0.5, 3.0)
+		_px = clampf(float(Verf.P.get("width", 1.0)), 0.2, 6.0) * BASE_PX
+		if _mat_gpu != null:
+			if absf(ss - _last_ss) > 0.001 or Verf.view_size.distance_to(_last_vs) > 0.5:
+				_last_ss = ss
+				_last_vs = Verf.view_size
+				_mat_gpu.set_shader_parameter("res", Verf.view_size * ss)
+				_mat_gpu.set_shader_parameter("width_px", _px * ss)
 		return
 	_acc += delta
 	var cp: Vector3 = cam.global_position
@@ -544,7 +649,10 @@ func load_mesh(path: String) -> Dictionary:
 	_mat_h = _mk_mat(false)
 	_mat_f = _mk_mat(true)
 	_mat_l = _mk_mat(true)
+	_mat_gpu = ShaderMaterial.new()
+	_mat_gpu.shader = LINE_SHADER
 	_colors()
+	_push_gpu()
 
 	var nav: Array = j.get("nav", [])
 	for gi in _groups.size():
@@ -600,11 +708,13 @@ func load_mesh(path: String) -> Dictionary:
 	_ml.name = "RoomLines"
 	_ml.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_ml)
+	var pad: float = 0.5
+	_ml.custom_aabb = AABB(mn - Vector3(pad, pad, pad), (mx - mn) + Vector3(pad, pad, pad) * 2.0)
 	_ok = true
 	_force = true
 	_upd = 0
 	_mi.mesh = _mesh_static()
-	_ml.mesh = _mesh_lines()
+	_apply_lines()
 
 	res["ok"] = true
 	res["node"] = self
