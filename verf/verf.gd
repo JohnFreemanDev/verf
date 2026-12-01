@@ -14,7 +14,8 @@ const PAL_ORDER := ["carmin", "ion", "phos", "amber", "magenta", "blue"]
 const DEFAULTS := {
 	"shell": 0.80, "width": 1.00, "inner": 0.59, "neon": 1.15,
 	"face": 0.55, "cue": 0.52, "fog": 17.0,
-	"bloom": 0.30, "thresh": 0.60, "scan": 0.30, "vig": 0.55
+	"bloom": 0.30, "thresh": 0.60, "scan": 0.30, "vig": 0.55,
+	"ss": 2.0
 }
 
 static var pal := "carmin"

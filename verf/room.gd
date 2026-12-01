@@ -5,9 +5,11 @@ const LIFT: float = 0.003
 const BASE_PX: float = 1.6
 const DETAIL_K: float = 0.63
 const CELL: float = 0.6
-const VER: String = "room v5"
+const TICK: float = 0.10
+const VER: String = "room v6"
 
 var _mi: MeshInstance3D = null
+var _ml: MeshInstance3D = null
 var _ok: bool = false
 var _spawn: Vector3 = Vector3.ZERO
 var _info: String = "комната не собрана"
@@ -164,7 +166,7 @@ func _colors() -> void:
 	for i in _fp.size():
 		_fc[i] = fc
 
-func _mesh() -> ArrayMesh:
+func _mesh_static() -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
 	if _hp.size() > 0:
 		var a: Array = []
@@ -180,35 +182,45 @@ func _mesh() -> ArrayMesh:
 		a2[Mesh.ARRAY_COLOR] = _fc
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a2)
 		mesh.surface_set_material(mesh.get_surface_count() - 1, _mat_f)
-	if _lp.size() > 0:
-		var a3: Array = []
-		a3.resize(Mesh.ARRAY_MAX)
-		a3[Mesh.ARRAY_VERTEX] = _lp
-		a3[Mesh.ARRAY_COLOR] = _lc
-		a3[Mesh.ARRAY_INDEX] = _li
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a3)
-		mesh.surface_set_material(mesh.get_surface_count() - 1, _mat_l)
 	return mesh
+
+func _mesh_lines() -> ArrayMesh:
+	var mesh: ArrayMesh = ArrayMesh.new()
+	if _lp.size() > 0:
+		var a: Array = []
+		a.resize(Mesh.ARRAY_MAX)
+		a[Mesh.ARRAY_VERTEX] = _lp
+		a[Mesh.ARRAY_COLOR] = _lc
+		a[Mesh.ARRAY_INDEX] = _li
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		mesh.surface_set_material(0, _mat_l)
+	return mesh
+
+func _clear_overrides(mi: MeshInstance3D) -> void:
+	if mi == null or mi.mesh == null:
+		return
+	for si in mi.mesh.get_surface_count():
+		mi.set_surface_override_material(si, null)
 
 func rebuild() -> void:
 	if not _ok:
 		return
-	if _mi == null:
-		return
-	if not is_instance_valid(_mi):
+	if _mi == null or not is_instance_valid(_mi):
 		return
 	_colors()
 	_force = true
-	_mi.mesh = _mesh()
-	for si in _mi.mesh.get_surface_count():
-		_mi.set_surface_override_material(si, null)
+	_mi.mesh = _mesh_static()
+	_clear_overrides(_mi)
+	if _ml != null and is_instance_valid(_ml):
+		_ml.mesh = _mesh_lines()
+		_clear_overrides(_ml)
 
 func tick_lines(cam: Camera3D, delta: float) -> void:
 	if not _ok:
 		return
-	if _mi == null or cam == null:
+	if _ml == null or cam == null:
 		return
-	if not is_instance_valid(_mi):
+	if not is_instance_valid(_ml):
 		return
 	if not is_inside_tree():
 		return
@@ -219,9 +231,9 @@ func tick_lines(cam: Camera3D, delta: float) -> void:
 	var vh: float = float(Verf.view_size.y)
 	var dirty: bool = _force
 	if not dirty:
-		if cp.distance_to(_last_cam) > 0.015:
+		if cp.distance_to(_last_cam) > 0.02:
 			dirty = true
-		elif cf.dot(_last_fwd) < 0.99995:
+		elif cf.dot(_last_fwd) < 0.99993:
 			dirty = true
 		elif absf(cam.fov - _last_fov) > 0.01:
 			dirty = true
@@ -229,7 +241,7 @@ func tick_lines(cam: Camera3D, delta: float) -> void:
 			dirty = true
 	if not dirty:
 		return
-	if _acc < 0.08 and not _force:
+	if _acc < TICK and not _force:
 		return
 	_acc = 0.0
 	_force = false
@@ -300,9 +312,8 @@ func tick_lines(cam: Camera3D, delta: float) -> void:
 		_lc[b + 2] = c
 		_lc[b + 3] = c
 	_upd += 1
-	_mi.mesh = _mesh()
-	for si in _mi.mesh.get_surface_count():
-		_mi.set_surface_override_material(si, null)
+	_ml.mesh = _mesh_lines()
+	_clear_overrides(_ml)
 
 func load_mesh(path: String) -> Dictionary:
 	var res: Dictionary = {"ok": false, "why": "", "node": null,
@@ -585,10 +596,15 @@ func load_mesh(path: String) -> Dictionary:
 	_mi.name = "RoomMesh"
 	_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_mi)
+	_ml = MeshInstance3D.new()
+	_ml.name = "RoomLines"
+	_ml.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_ml)
 	_ok = true
 	_force = true
 	_upd = 0
-	_mi.mesh = _mesh()
+	_mi.mesh = _mesh_static()
+	_ml.mesh = _mesh_lines()
 
 	res["ok"] = true
 	res["node"] = self

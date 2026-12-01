@@ -1,18 +1,20 @@
 class_name TripodLines
 extends RefCounted
 
-const VER: String = "tripod-lines v2"
+const VER: String = "tripod-lines v4"
 const BASE_PX: float = 1.6
 const LIFT: float = 0.0015
 const SHARP: float = 0.90
 const WELD: float = 8192.0
 const MATCH_TOL: float = 0.0025
+const TICK: float = 0.05
 
 static var _items: Array = []
 static var _mat: StandardMaterial3D = null
 static var _edges: int = 0
 static var _wire: int = 0
 static var _upd: int = 0
+static var _acc: float = 0.0
 static var _force: bool = true
 static var _last_cam: Vector3 = Vector3(1e9, 1e9, 1e9)
 static var _last_fwd: Vector3 = Vector3.ZERO
@@ -21,6 +23,15 @@ static var _last_vh: float = -1.0
 
 static func stat() -> String:
 	return "%s · частей %d · рёбер %d (проволока %d) · пересчётов %d" % [VER, _items.size(), _edges, _wire, _upd]
+
+static func updates() -> int:
+	return _upd
+
+static func edges() -> int:
+	return _edges
+
+static func wire() -> int:
+	return _wire
 
 static func clear() -> void:
 	for it in _items:
@@ -32,6 +43,7 @@ static func clear() -> void:
 	_edges = 0
 	_wire = 0
 	_upd = 0
+	_acc = 0.0
 	_force = true
 
 static func _wid(weld: Dictionary, pts: Array, p: Vector3) -> int:
@@ -244,39 +256,49 @@ static func attach(root: Node3D) -> void:
 		rib.set_meta("bulb", true)
 		rib.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.add_child(rib)
-		_items.append({"mi": mi, "rib": rib, "ea": ea, "eb": eb, "en": en, "last": Transform3D()})
+		_items.append({"mi": mi, "rib": rib, "ea": ea, "eb": eb, "en": en,
+			"last": Transform3D(), "seen": false})
 		_edges += ea.size()
 	_force = true
 
-static func tick(cam: Camera3D, _delta: float) -> void:
+static func tick(cam: Camera3D, delta: float) -> void:
 	if _items.is_empty() or cam == null:
 		return
+	_acc += delta
 	var cp: Vector3 = cam.global_position
 	var cf: Vector3 = -cam.global_transform.basis.z
 	var cu: Vector3 = cam.global_transform.basis.y
 	var vh: float = float(Verf.view_size.y)
-	var dirty: bool = _force
-	if not dirty:
+	var cam_dirty: bool = _force
+	if not cam_dirty:
 		if cp.distance_to(_last_cam) > 0.01:
-			dirty = true
+			cam_dirty = true
 		elif cf.dot(_last_fwd) < 0.99998:
-			dirty = true
+			cam_dirty = true
 		elif absf(cam.fov - _last_fov) > 0.01:
-			dirty = true
+			cam_dirty = true
 		elif absf(vh - _last_vh) > 0.5:
-			dirty = true
-	if not dirty:
+			cam_dirty = true
+	var any_part: bool = false
+	if not cam_dirty:
 		for it in _items:
 			var d0: Dictionary = it
 			var m0: MeshInstance3D = d0["mi"]
 			if not is_instance_valid(m0):
 				continue
+			if not bool(d0["seen"]):
+				any_part = true
+				break
 			var lt: Transform3D = d0["last"]
 			if not m0.global_transform.is_equal_approx(lt):
-				dirty = true
+				any_part = true
 				break
-	if not dirty:
+	if not cam_dirty and not any_part:
 		return
+	if _acc < TICK and not _force:
+		return
+	_acc = 0.0
+	var all: bool = _force or cam_dirty
 	_force = false
 	_last_cam = cp
 	_last_fwd = cf
@@ -291,6 +313,7 @@ static func tick(cam: Camera3D, _delta: float) -> void:
 	var cue: float = clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0)
 	var span: float = maxf(2.0, float(Verf.P.get("fog", 17.0)))
 	var lc: Color = Verf.scaled(Verf.CORE.lerp(Verf.HOT, 0.35), neon)
+	var touched: int = 0
 
 	for it in _items:
 		var d: Dictionary = it
@@ -299,7 +322,15 @@ static func tick(cam: Camera3D, _delta: float) -> void:
 		if not is_instance_valid(mi) or not is_instance_valid(rib):
 			continue
 		var xf: Transform3D = mi.global_transform
+		var part_dirty: bool = not bool(d["seen"])
+		if not part_dirty:
+			var lt2: Transform3D = d["last"]
+			part_dirty = not xf.is_equal_approx(lt2)
+		if not all and not part_dirty:
+			continue
 		d["last"] = xf
+		d["seen"] = true
+		touched += 1
 		var inv: Transform3D = xf.affine_inverse()
 		var lcp: Vector3 = inv * cp
 		var lcf: Vector3 = (inv.basis * cf).normalized()
@@ -376,4 +407,5 @@ static func tick(cam: Camera3D, _delta: float) -> void:
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
 		mesh.surface_set_material(0, _mat)
 		rib.mesh = mesh
-	_upd += 1
+	if touched > 0:
+		_upd += 1

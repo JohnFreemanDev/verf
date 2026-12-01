@@ -25,6 +25,7 @@ var _wait := 0.0
 var _diag_t := 0.0
 var _last_scan := -1.0
 var _last_vig := -1.0
+var _last_ss := -1.0
 
 
 func _ready() -> void:
@@ -153,6 +154,9 @@ func _ready() -> void:
 	_slider(box, "bloom", "СИЛА", 0.0, 2.00, 0.01)
 	_slider(box, "thresh", "ПОРОГ", 0.05, 1.20, 0.01)
 
+	box.add_child(_head("РАСТР", "НАГРУЗКА"))
+	_slider(box, "ss", "СУПЕРСЭМПЛ", 1.00, 2.00, 0.25)
+
 	box.add_child(_head("ЭЛТ", "СЛОЙ"))
 	crt_box = CheckBox.new()
 	crt_box.text = "ЭЛТ-СЛОЙ ВКЛ"
@@ -178,7 +182,7 @@ func _ready() -> void:
 	hint.add_theme_font_override("font", _font)
 	hint.add_theme_font_size_override("font_size", 10)
 	hint.add_theme_color_override("font_color", Color(0.58, 0.62, 0.72))
-	hint.text = "Ширина считается в пикселях на CPU. Шейдеров в проекте нет."
+	hint.text = "Панцирь статичен, пересобирается только лента. Тринога — 20 Гц."
 	box.add_child(hint)
 
 	Verf.push_all()
@@ -254,16 +258,14 @@ func _refresh_diag() -> void:
 	var found := false
 	for m in mis:
 		var mi := m as MeshInstance3D
-		if mi == null or mi.mesh == null or mi.name != "RoomMesh":
+		if mi == null or mi.mesh == null:
+			continue
+		if mi.name != "RoomMesh" and mi.name != "RoomLines":
 			continue
 		found = true
-		txt += "RoomMesh · поверхностей %d\n" % mi.mesh.get_surface_count()
+		txt += "%s · поверхностей %d\n" % [mi.name, mi.mesh.get_surface_count()]
 		for si in mi.mesh.get_surface_count():
-			var arr := mi.mesh.surface_get_arrays(si)
-			var va: Variant = arr[Mesh.ARRAY_VERTEX]
-			var vc := 0
-			if va != null:
-				vc = int(va.size())
+			var vc: int = mi.mesh.surface_get_array_len(si)
 			var mat := mi.get_active_material(si)
 			var mn := "нет"
 			var add := false
@@ -276,8 +278,8 @@ func _refresh_diag() -> void:
 	if not found:
 		txt += "RoomMesh НЕ НАЙДЕН\n"
 	txt += VerfRoom.stat() + "\n"
-	txt += "ядро %.2f px · пересчётов %d\n" % [VerfRoom.px_now(), VerfRoom.updates()]
-	txt += "вьюпорт %.0f×%.0f" % [Verf.view_size.x, Verf.view_size.y]
+	txt += "ядро %.2f px · лента %d\n" % [VerfRoom.px_now(), VerfRoom.updates()]
+	txt += "тринога %d · сс %.2f" % [TripodLines.updates(), float(Verf.P.get("ss", 2.0))]
 	diag.text = txt
 
 
@@ -475,7 +477,7 @@ func _reset() -> void:
 	if Verf.dress_root != null:
 		Verf.dress(Verf.dress_root)
 	_refresh_diag()
-	hint.text = "Сброшено: 1.6 px, яркость 1.15, детали 0.59."
+	hint.text = "Сброшено: 1.6 px, яркость 1.15, детали 0.59, сс 2.0."
 
 
 func _random() -> void:
@@ -524,8 +526,15 @@ func _recolor() -> void:
 
 
 func _process(delta: float) -> void:
-	Verf.set_viewport(get_viewport().get_visible_rect().size)
-	VerfRoom.tick(get_viewport().get_camera_3d(), delta)
+	var vp := get_viewport()
+	var sz := vp.get_visible_rect().size
+	Verf.set_viewport(sz)
+	VerfRoom.tick(vp.get_camera_3d(), delta)
+
+	var ss := clampf(float(Verf.P.get("ss", 2.0)), 0.5, 3.0)
+	if absf(ss - _last_ss) > 0.001:
+		_last_ss = ss
+		vp.scaling_3d_scale = ss
 
 	var sc := float(Verf.P.get("scan", 0.30))
 	var vg := float(Verf.P.get("vig", 0.55))
@@ -546,11 +555,10 @@ func _process(delta: float) -> void:
 				Verf.dress(Verf.dress_root)
 
 	_diag_t += delta
-	if _diag_t > 0.5:
+	if _diag_t > 1.0:
 		_diag_t = 0.0
 		_refresh_diag()
 
-	var sz := get_viewport().get_visible_rect().size
 	var want := 0.0
 	if panel:
 		want = panel.size.x + 22.0
