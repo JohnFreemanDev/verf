@@ -6,7 +6,7 @@ const BASE_PX: float = 1.6
 const DETAIL_K: float = 0.63
 const CELL: float = 0.6
 const TICK: float = 0.10
-const VER: String = "room v7"
+const VER: String = "room v8"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 
 var _mi: MeshInstance3D = null
@@ -190,14 +190,12 @@ func _push_gpu() -> void:
 	var wpx: float = clampf(float(Verf.P.get("width", 1.0)), 0.2, 6.0) * BASE_PX
 	_mat_gpu.set_shader_parameter("res", Verf.view_size * ss)
 	_mat_gpu.set_shader_parameter("width_px", wpx * ss)
-	_mat_gpu.set_shader_parameter("halo", clampf(float(Verf.P.get("halo", 0.0)), 0.0, 2.0))
+	_mat_gpu.set_shader_parameter("detail_k", DETAIL_K)
 	_mat_gpu.set_shader_parameter("inner", clampf(float(Verf.P.get("inner", 0.59)), 0.0, 1.0))
 	_mat_gpu.set_shader_parameter("cue", clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0))
 	_mat_gpu.set_shader_parameter("fog_span", maxf(2.0, float(Verf.P.get("fog", 17.0))))
 	_mat_gpu.set_shader_parameter("strength", clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0))
-	_mat_gpu.set_shader_parameter("core", _lin(Verf.CORE))
-	_mat_gpu.set_shader_parameter("hot", _lin(Verf.HOT))
-	_mat_gpu.set_shader_parameter("glow", _lin(Verf.GLOW))
+	_mat_gpu.set_shader_parameter("line_col", _lin(Verf.CORE.lerp(Verf.HOT, 0.35)))
 	_last_ss = ss
 	_last_vs = Verf.view_size
 
@@ -239,12 +237,12 @@ func _mesh_gpu() -> ArrayMesh:
 	var vp := PackedVector3Array()
 	var vn := PackedVector3Array()
 	var vu := PackedVector2Array()
-	var vc := PackedFloat32Array()
+	var vt := PackedFloat32Array()
 	var vi := PackedInt32Array()
 	vp.resize(n * 4)
 	vn.resize(n * 4)
 	vu.resize(n * 4)
-	vc.resize(n * 16)
+	vt.resize(n * 16)
 	vi.resize(n * 6)
 	for i in n:
 		var A: Vector3 = _ea[i]
@@ -256,10 +254,10 @@ func _mesh_gpu() -> ArrayMesh:
 			vp[b + k] = A
 			vn[b + k] = N
 			var o: int = (b + k) * 4
-			vc[o] = B.x
-			vc[o + 1] = B.y
-			vc[o + 2] = B.z
-			vc[o + 3] = kind
+			vt[o] = B.x
+			vt[o + 1] = B.y
+			vt[o + 2] = B.z
+			vt[o + 3] = kind
 		vu[b] = Vector2(0.0, -1.0)
 		vu[b + 1] = Vector2(0.0, 1.0)
 		vu[b + 2] = Vector2(1.0, 1.0)
@@ -276,10 +274,9 @@ func _mesh_gpu() -> ArrayMesh:
 	a[Mesh.ARRAY_VERTEX] = vp
 	a[Mesh.ARRAY_NORMAL] = vn
 	a[Mesh.ARRAY_TEX_UV] = vu
-	a[Mesh.ARRAY_CUSTOM0] = vc
+	a[Mesh.ARRAY_TANGENT] = vt
 	a[Mesh.ARRAY_INDEX] = vi
-	var flags: int = Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, flags)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
 	mesh.surface_set_material(0, _mat_gpu)
 	return mesh
 
