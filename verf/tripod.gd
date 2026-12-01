@@ -57,6 +57,7 @@ func setup(scene: Node3D, meta: Dictionary) -> String:
 	var err := rig.setup(scene, meta)
 	if err != "":
 		return err
+	rig.exclude = [get_rid()]
 
 	TripodLines.attach(rig)
 	print("[ВЕРФЬ] ", TripodLines.stat())

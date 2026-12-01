@@ -1,4 +1,3 @@
-
 class_name TripodRig
 extends Node3D
 
@@ -10,10 +9,13 @@ var parts: Array = []
 var last_j: Dictionary = {}
 var brl: float = 0.0
 var height: float = 1.8
+var exclude: Array[RID] = []
+var feet_clamp: bool = true
 
 const LEAN_KEYS: Array = ["chest", "neck", "head", "wpGrip", "wpMuzzle",
 	"handL", "handR", "elbowL", "elbowR", "shoulderL", "shoulderR"]
-
+const FOOT_MARGIN: float = 0.06
+const KNEE_MARGIN: float = 0.045
 
 func setup(scene: Node3D, m: Dictionary) -> String:
 	meta = m
@@ -56,20 +58,17 @@ func setup(scene: Node3D, m: Dictionary) -> String:
 	apply_pose(last_j)
 	return ""
 
-
 func muzzle_local() -> Vector3:
 	if last_j.has("wpMuzzle"):
 		var v: Vector3 = last_j["wpMuzzle"]
 		return v
 	return Vector3.ZERO
 
-
 func grip_local() -> Vector3:
 	if last_j.has("wpGrip"):
 		var v: Vector3 = last_j["wpGrip"]
 		return v
 	return Vector3.ZERO
-
 
 func _frame_ur(up: Vector3, right: Vector3) -> Basis:
 	var u := up.normalized()
@@ -79,7 +78,6 @@ func _frame_ur(up: Vector3, right: Vector3) -> Basis:
 	r = r.normalized()
 	return Basis(r, u, r.cross(u))
 
-
 func _frame_fr(fwd: Vector3, right: Vector3) -> Basis:
 	var f := fwd.normalized()
 	var r := right - f * right.dot(f)
@@ -87,7 +85,6 @@ func _frame_fr(fwd: Vector3, right: Vector3) -> Basis:
 		r = Vector3.UP if absf(f.y) < 0.9 else Vector3.RIGHT
 	r = r.normalized()
 	return Basis(r, f.cross(r), f)
-
 
 func _min_rot(a: Vector3, b: Vector3) -> Basis:
 	var c := clampf(a.dot(b), -1.0, 1.0)
@@ -99,7 +96,6 @@ func _min_rot(a: Vector3, b: Vector3) -> Basis:
 		var p := Vector3.RIGHT if absf(a.x) < 0.9 else Vector3.UP
 		return Basis(a.cross(p).normalized(), PI)
 	return Basis(ax / s, atan2(s, c))
-
 
 func _ik(root_pos: Vector3, target: Vector3, l1: float, l2: float, bend: Vector3) -> Vector3:
 	var d := target - root_pos
@@ -114,7 +110,6 @@ func _ik(root_pos: Vector3, target: Vector3, l1: float, l2: float, bend: Vector3
 	if perp.length() < 1e-6:
 		perp = Vector3.BACK
 	return root_pos + dir * a + perp.normalized() * hgt
-
 
 func pose(speed: float, phase: float, piv: float) -> Dictionary:
 	var s := height
@@ -146,6 +141,19 @@ func pose(speed: float, phase: float, piv: float) -> Dictionary:
 		j["wpGrip"] = grip
 		j["wpMuzzle"] = grip + (rmz - rg)
 
+	var can_query: bool = feet_clamp and is_inside_tree() and Engine.is_in_physics_frame()
+	var space: PhysicsDirectSpaceState3D = null
+	var xf: Transform3D = Transform3D.IDENTITY
+	var iv: Transform3D = Transform3D.IDENTITY
+	if can_query:
+		var w := get_world_3d()
+		if w != null:
+			space = w.direct_space_state
+			xf = global_transform
+			iv = xf.affine_inverse()
+		else:
+			can_query = false
+
 	for l in legs:
 		var ld: Dictionary = l
 		var hk := String(ld["hk"])
@@ -172,8 +180,26 @@ func pose(speed: float, phase: float, piv: float) -> Dictionary:
 		var bend := Vector3(cos(ang) * 0.8, 0.5, sin(ang) * 0.8)
 		j[kk] = _ik(hip, tgt, l1, l2, bend)
 
-	return j
+		if can_query and space != null:
+			var hip_g: Vector3 = xf * hip
+			var foot_g: Vector3 = xf * tgt
+			var q := PhysicsRayQueryParameters3D.create(hip_g, foot_g, 0xFFFFFFFF, exclude)
+			var hit: Dictionary = space.intersect_ray(q)
+			if not hit.is_empty():
+				var hp2: Vector3 = hit["position"]
+				var hn: Vector3 = hit["normal"]
+				tgt = iv * (hp2 + hn * FOOT_MARGIN)
+				j[fk] = tgt
+				j[kk] = _ik(hip, tgt, l1, l2, bend)
+			var knee_g: Vector3 = xf * (j[kk] as Vector3)
+			var q2 := PhysicsRayQueryParameters3D.create(hip_g, knee_g, 0xFFFFFFFF, exclude)
+			var hit2: Dictionary = space.intersect_ray(q2)
+			if not hit2.is_empty():
+				var kp: Vector3 = hit2["position"]
+				var kn: Vector3 = hit2["normal"]
+				j[kk] = iv * (kp + kn * KNEE_MARGIN)
 
+	return j
 
 func apply_pose(j: Dictionary) -> void:
 	last_j = j
@@ -185,7 +211,6 @@ func apply_pose(j: Dictionary) -> void:
 		var braw: Variant = pd.get("bind", {})
 		var bd: Dictionary = braw if braw is Dictionary else {}
 		mi.transform = _bind_xform(bd, j)
-
 
 func _bind_xform(b: Dictionary, j: Dictionary) -> Transform3D:
 	var kind := String(b.get("k", "fr"))
