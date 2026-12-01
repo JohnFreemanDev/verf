@@ -1,6 +1,6 @@
-// verf line v10
+// verf line v11
 shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, skip_vertex_transform, shadows_disabled, specular_disabled;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords, shadows_disabled, specular_disabled;
 
 uniform vec2 res = vec2(2560.0, 1440.0);
 uniform float width_px = 3.2;
@@ -10,18 +10,17 @@ uniform float cue = 0.52;
 uniform float fog_span = 17.0;
 uniform float strength = 1.15;
 uniform vec3 line_col = vec3(1.0, 0.1, 0.15);
+uniform float debug_flat = 0.0;
 
 varying float v_a;
 
 void vertex() {
-	vec3 A = VERTEX;
-	vec3 B = CUSTOM0.xyz;
+	vec3 wA = VERTEX;
+	vec3 wB = (MODEL_MATRIX * vec4(CUSTOM0.xyz, 1.0)).xyz;
 	float kind = CUSTOM0.w;
 	float t = UV.x;
 	float side = UV.y;
 
-	vec3 wA = (MODEL_MATRIX * vec4(A, 1.0)).xyz;
-	vec3 wB = (MODEL_MATRIX * vec4(B, 1.0)).xyz;
 	vec3 P = mix(wA, wB, t);
 	vec4 vp = VIEW_MATRIX * vec4(P, 1.0);
 	float z = max(-vp.z, 0.15);
@@ -48,7 +47,7 @@ void vertex() {
 		lat = vec3(1.0, 0.0, 0.0);
 	}
 
-	vec3 nn = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+	vec3 nn = NORMAL;
 	float nl = length(nn);
 	if (nl > 1e-6) {
 		nn = nn / nl;
@@ -61,9 +60,10 @@ void vertex() {
 	float k = detail_k;
 	if (kind > 0.5) { k = 1.0; }
 	float hw = clamp(width_px * k * 0.5 * z / focal, 0.0002, 0.08);
+	if (debug_flat > 0.5) { hw = 0.02; }
 
-	vec3 wp = P + nn * (0.003 + hw * 0.85) + lat * (side * hw);
-	POSITION = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(wp, 1.0));
+	VERTEX = P + nn * (0.004 + hw * 0.85) + lat * (side * hw);
+	NORMAL = nn;
 
 	float fade = 1.0 - cue * 0.8 * clamp(z / max(fog_span, 0.5), 0.0, 1.0);
 	if (kind > 0.5) {
@@ -71,10 +71,15 @@ void vertex() {
 	} else {
 		v_a = fade * inner * 0.9;
 	}
+	if (debug_flat > 0.5) { v_a = 1.0; }
 }
 
 void fragment() {
 	ALBEDO = vec3(0.0);
-	EMISSION = line_col * strength * v_a;
+	if (debug_flat > 0.5) {
+		EMISSION = vec3(0.0, 4.0, 0.0);
+	} else {
+		EMISSION = line_col * strength * v_a;
+	}
 	ALPHA = 1.0;
 }
