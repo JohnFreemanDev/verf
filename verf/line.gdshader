@@ -1,6 +1,6 @@
-// verf line v12 · TEST
+// verf line v13 · TEST ALBEDO
 shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords, shadows_disabled, specular_disabled;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
 uniform vec2 res = vec2(2560.0, 1440.0);
 uniform float width_px = 3.2;
@@ -101,11 +101,10 @@ void vertex() {
 }
 
 void fragment() {
-	ALBEDO = vec3(0.0);
 	if (debug_flat > 0.5) {
-		EMISSION = vec3(0.0, 4.0, 0.0);
+		ALBEDO = vec3(0.0, 3.0, 0.0);
 	} else {
-		EMISSION = line_col * strength * v_a;
+		ALBEDO = line_col * strength * v_a;
 	}
 	ALPHA = 1.0;
 }
