@@ -6,7 +6,7 @@ const BASE_PX: float = 1.6
 const DETAIL_K: float = 0.63
 const CELL: float = 0.6
 const TICK: float = 0.10
-const VER: String = "room v9"
+const VER: String = "room v10"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 
 var _mi: MeshInstance3D = null
@@ -237,31 +237,41 @@ func _mesh_gpu() -> ArrayMesh:
 	var vp := PackedVector3Array()
 	var vn := PackedVector3Array()
 	var vu := PackedVector2Array()
-	var vc := PackedFloat32Array()
+	var vt := PackedFloat32Array()
 	var vi := PackedInt32Array()
 	vp.resize(n * 4)
 	vn.resize(n * 4)
 	vu.resize(n * 4)
-	vc.resize(n * 16)
+	vt.resize(n * 16)
 	vi.resize(n * 6)
 	for i in n:
 		var A: Vector3 = _ea[i]
 		var B: Vector3 = _eb[i]
 		var N: Vector3 = _en[i]
-		var kind: float = 1.0 if _es[i] != 0 else 0.0
+		var dv: Vector3 = B - A
+		var dl: float = dv.length()
+		var d: Vector3 = Vector3.RIGHT
+		if dl > 1e-7:
+			d = dv / dl
+		var mag: float = 0.5
+		if _es[i] != 0:
+			mag = 1.0
 		var b: int = i * 4
+		vp[b] = A
+		vp[b + 1] = A
+		vp[b + 2] = B
+		vp[b + 3] = B
 		for k in 4:
-			vp[b + k] = A
 			vn[b + k] = N
 			var o: int = (b + k) * 4
-			vc[o] = B.x
-			vc[o + 1] = B.y
-			vc[o + 2] = B.z
-			vc[o + 3] = kind
-		vu[b] = Vector2(0.0, -1.0)
-		vu[b + 1] = Vector2(0.0, 1.0)
-		vu[b + 2] = Vector2(1.0, 1.0)
-		vu[b + 3] = Vector2(1.0, -1.0)
+			vt[o] = d.x
+			vt[o + 1] = d.y
+			vt[o + 2] = d.z
+			vt[o + 3] = 1.0
+		vu[b] = Vector2(0.0, -mag)
+		vu[b + 1] = Vector2(0.0, mag)
+		vu[b + 2] = Vector2(1.0, mag)
+		vu[b + 3] = Vector2(1.0, -mag)
 		var q: int = i * 6
 		vi[q] = b
 		vi[q + 1] = b + 1
@@ -274,10 +284,9 @@ func _mesh_gpu() -> ArrayMesh:
 	a[Mesh.ARRAY_VERTEX] = vp
 	a[Mesh.ARRAY_NORMAL] = vn
 	a[Mesh.ARRAY_TEX_UV] = vu
-	a[Mesh.ARRAY_CUSTOM0] = vc
+	a[Mesh.ARRAY_TANGENT] = vt
 	a[Mesh.ARRAY_INDEX] = vi
-	var flags: int = Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, flags)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
 	mesh.surface_set_material(0, _mat_gpu)
 	return mesh
 
