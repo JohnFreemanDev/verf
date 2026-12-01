@@ -36,26 +36,21 @@ static var flat_mats: Array[StandardMaterial3D] = []
 static var _dress_hull: StandardMaterial3D = null
 static var _dress_line: StandardMaterial3D = null
 
-
 static func ch(x: float) -> float:
 	if x <= 0.04045:
 		return x / 12.92
 	return pow((x + 0.055) / 1.055, 2.4)
 
-
 static func s2l(c: Color) -> Color:
 	return Color(ch(c.r), ch(c.g), ch(c.b), c.a)
-
 
 static func scaled(c: Color, k: float) -> Color:
 	var l := s2l(c)
 	return Color(l.r * k, l.g * k, l.b * k, 1.0)
 
-
 static func set_console(on: bool) -> void:
 	console_mode = on
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if on else Input.MOUSE_MODE_CAPTURED
-
 
 static func load_json(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
@@ -70,7 +65,6 @@ static func load_json(path: String) -> Dictionary:
 		return {}
 	return j as Dictionary
 
-
 static func v3(a: Variant) -> Vector3:
 	if typeof(a) != TYPE_ARRAY:
 		return Vector3.ZERO
@@ -78,7 +72,6 @@ static func v3(a: Variant) -> Vector3:
 	if arr.size() < 3:
 		return Vector3.ZERO
 	return Vector3(float(arr[0]), float(arr[1]), float(arr[2]))
-
 
 static func plain(additive: bool) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -99,7 +92,6 @@ static func plain(additive: bool) -> StandardMaterial3D:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 	return m
 
-
 static func neon_mat(strength: float = -1.0) -> StandardMaterial3D:
 	var m := plain(true)
 	m.set_meta("auto", strength < 0.0)
@@ -107,7 +99,6 @@ static func neon_mat(strength: float = -1.0) -> StandardMaterial3D:
 	neon_mats.append(m)
 	_push_neon(m)
 	return m
-
 
 static func flat_mat(c: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -118,13 +109,11 @@ static func flat_mat(c: Color) -> StandardMaterial3D:
 	flat_mats.append(m)
 	return m
 
-
 static func _push_neon(m: StandardMaterial3D) -> void:
 	var k: float = float(P["neon"])
 	if not bool(m.get_meta("auto", false)):
 		k = float(m.get_meta("k", 1.0))
 	m.albedo_color = scaled(CORE.lerp(HOT, 0.35), k)
-
 
 static func push_all() -> void:
 	for m in neon_mats:
@@ -146,11 +135,9 @@ static func push_all() -> void:
 	env.glow_hdr_scale = 1.0
 	env.fog_enabled = false
 
-
 static func set_viewport(sz: Vector2) -> void:
 	if sz.x > 2.0 and sz.y > 2.0:
 		view_size = sz
-
 
 static func set_palette(key: String) -> void:
 	if not PALETTES.has(key):
@@ -163,24 +150,20 @@ static func set_palette(key: String) -> void:
 	BG = d["bg"]
 	push_all()
 
-
 static func reset_params() -> void:
 	P = DEFAULTS.duplicate()
 	push_all()
-
 
 static func all_meshes(root: Node) -> Array[MeshInstance3D]:
 	var out: Array[MeshInstance3D] = []
 	_collect(root, out)
 	return out
 
-
 static func _collect(n: Node, out: Array[MeshInstance3D]) -> void:
 	if n is MeshInstance3D:
 		out.append(n as MeshInstance3D)
 	for c in n.get_children():
 		_collect(c, out)
-
 
 static func surface_faces(mesh: Mesh, si: int) -> PackedVector3Array:
 	if mesh.surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
@@ -193,13 +176,12 @@ static func surface_faces(mesh: Mesh, si: int) -> PackedVector3Array:
 		return PackedVector3Array()
 	return tmp.get_faces()
 
-
 static func dress(root: Node3D) -> Dictionary:
 	dress_root = root
 	if _dress_hull == null:
 		_dress_hull = plain(false)
 		_dress_line = plain(true)
-	var info := {"meshes": 0, "hull": 0, "neon": 0}
+	var info := {"meshes": 0, "hull": 0, "neon": 0, "skip": 0}
 	var shell := float(P["shell"])
 	var linec := scaled(CORE.lerp(HOT, 0.35), float(P["neon"]))
 	for mi in all_meshes(root):
@@ -216,23 +198,24 @@ static func dress(root: Node3D) -> Dictionary:
 		var out := ArrayMesh.new()
 		for si in src.get_surface_count():
 			var prim: int = src.surface_get_primitive_type(si)
+			var sarr: Array = src.surface_get_arrays(si)
+			var had_normal: bool = sarr[Mesh.ARRAY_NORMAL] != null
+			if prim == Mesh.PRIMITIVE_TRIANGLES and not had_normal:
+				info["skip"] = int(info["skip"]) + 1
+				continue
 			var st := SurfaceTool.new()
 			st.create_from(src, si)
-			if prim == Mesh.PRIMITIVE_TRIANGLES:
-				if src.surface_get_arrays(si)[Mesh.ARRAY_NORMAL] == null:
-					st.generate_normals()
 			var tmp := ArrayMesh.new()
 			st.commit(tmp)
 			if tmp.get_surface_count() == 0:
 				continue
-			var arr := tmp.surface_get_arrays(0)
+			var arr: Array = tmp.surface_get_arrays(0)
 			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-			var nraw: Variant = arr[Mesh.ARRAY_NORMAL]
-			var is_hull: bool = nraw != null and prim == Mesh.PRIMITIVE_TRIANGLES
 			var cols := PackedColorArray()
 			cols.resize(vs.size())
+			var is_hull: bool = had_normal and prim == Mesh.PRIMITIVE_TRIANGLES
 			if is_hull:
-				var na: PackedVector3Array = nraw
+				var na: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 				for i in vs.size():
 					var lam := clampf(na[i].normalized().dot(LD) * 0.5 + 0.5, 0.0, 1.0)
 					var tone := clampf((0.30 + 0.42 * lam) * (0.45 + 0.55 * shell), 0.0, 0.96)
@@ -240,10 +223,10 @@ static func dress(root: Node3D) -> Dictionary:
 				info["hull"] = int(info["hull"]) + 1
 			else:
 				for i in vs.size():
-					cols[i] = linec
+					cols[i] = Color(linec.r, linec.g, linec.b, 0.5)
 				info["neon"] = int(info["neon"]) + 1
 			arr[Mesh.ARRAY_COLOR] = cols
-			var base := out.get_surface_count()
+			var base: int = out.get_surface_count()
 			out.add_surface_from_arrays(tmp.surface_get_primitive_type(0), arr)
 			out.surface_set_material(base, _dress_hull if is_hull else _dress_line)
 		mi.mesh = out

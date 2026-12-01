@@ -1,0 +1,250 @@
+class_name TripodLines
+extends RefCounted
+
+const VER: String = "tripod-lines v1"
+const BASE_PX: float = 1.6
+const LIFT: float = 0.0015
+const SHARP: float = 0.90
+const WELD: float = 8192.0
+
+static var _items: Array = []
+static var _mat: StandardMaterial3D = null
+static var _edges: int = 0
+static var _upd: int = 0
+static var _force: bool = true
+static var _last_cam: Vector3 = Vector3(1e9, 1e9, 1e9)
+static var _last_fwd: Vector3 = Vector3.ZERO
+static var _last_fov: float = -1.0
+static var _last_vh: float = -1.0
+
+static func stat() -> String:
+	return "%s · частей %d · рёбер %d · пересчётов %d" % [VER, _items.size(), _edges, _upd]
+
+static func clear() -> void:
+	for it in _items:
+		var d: Dictionary = it
+		var rib: MeshInstance3D = d["rib"]
+		if rib != null and is_instance_valid(rib):
+			rib.queue_free()
+	_items = []
+	_edges = 0
+	_upd = 0
+	_force = true
+
+static func attach(root: Node3D) -> void:
+	clear()
+	if root == null:
+		return
+	if _mat == null:
+		_mat = Verf.plain(true)
+	for mi in Verf.all_meshes(root):
+		if mi.has_meta("bulb"):
+			continue
+		var src: Mesh = mi.mesh
+		if mi.has_meta("src_mesh"):
+			src = mi.get_meta("src_mesh") as Mesh
+		if src == null:
+			continue
+		var weld: Dictionary = {}
+		var pts: Array[Vector3] = []
+		var emap: Dictionary = {}
+		for si in src.get_surface_count():
+			if src.surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
+				continue
+			var sarr: Array = src.surface_get_arrays(si)
+			if sarr[Mesh.ARRAY_NORMAL] == null:
+				continue
+			var vs: PackedVector3Array = sarr[Mesh.ARRAY_VERTEX]
+			var iraw: Variant = sarr[Mesh.ARRAY_INDEX]
+			var tris := PackedInt32Array()
+			if iraw != null:
+				tris = iraw
+			else:
+				tris.resize(vs.size())
+				for i in vs.size():
+					tris[i] = i
+			var t: int = 0
+			while t + 2 < tris.size():
+				var p: Array[Vector3] = [vs[tris[t]], vs[tris[t + 1]], vs[tris[t + 2]]]
+				var fn: Vector3 = (p[1] - p[0]).cross(p[2] - p[0])
+				if fn.length() < 1e-10:
+					t += 3
+					continue
+				fn = fn.normalized()
+				var ids: Array[int] = []
+				for c in 3:
+					var q: Vector3 = p[c]
+					var key3 := Vector3i(int(round(q.x * WELD)), int(round(q.y * WELD)), int(round(q.z * WELD)))
+					if weld.has(key3):
+						ids.append(int(weld[key3]))
+					else:
+						var nid: int = pts.size()
+						weld[key3] = nid
+						pts.append(q)
+						ids.append(nid)
+				for c in 3:
+					var a: int = ids[c]
+					var b: int = ids[(c + 1) % 3]
+					if a == b:
+						continue
+					var ek: int = mini(a, b) * 1000000 + maxi(a, b)
+					if not emap.has(ek):
+						emap[ek] = {"a": pts[a], "b": pts[b], "n": fn, "c": 1, "s": false}
+					else:
+						var rec: Dictionary = emap[ek]
+						var n0: Vector3 = rec["n"]
+						rec["c"] = int(rec["c"]) + 1
+						if n0.dot(fn) < SHARP:
+							rec["s"] = true
+						if n0.dot(fn) >= 0.4:
+							rec["n"] = (n0 + fn).normalized()
+				t += 3
+		var ea := PackedVector3Array()
+		var eb := PackedVector3Array()
+		var en := PackedVector3Array()
+		for ek in emap.keys():
+			var rec: Dictionary = emap[ek]
+			if int(rec["c"]) == 1 or bool(rec["s"]):
+				ea.append(rec["a"])
+				eb.append(rec["b"])
+				en.append(rec["n"])
+		if ea.is_empty():
+			continue
+		var rib := MeshInstance3D.new()
+		rib.name = "Ribbons"
+		rib.set_meta("bulb", true)
+		rib.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.add_child(rib)
+		_items.append({"mi": mi, "rib": rib, "ea": ea, "eb": eb, "en": en, "last": Transform3D()})
+		_edges += ea.size()
+	_force = true
+
+static func tick(cam: Camera3D, _delta: float) -> void:
+	if _items.is_empty() or cam == null:
+		return
+	var cp: Vector3 = cam.global_position
+	var cf: Vector3 = -cam.global_transform.basis.z
+	var cu: Vector3 = cam.global_transform.basis.y
+	var vh: float = float(Verf.view_size.y)
+	var dirty: bool = _force
+	if not dirty:
+		if cp.distance_to(_last_cam) > 0.01:
+			dirty = true
+		elif cf.dot(_last_fwd) < 0.99998:
+			dirty = true
+		elif absf(cam.fov - _last_fov) > 0.01:
+			dirty = true
+		elif absf(vh - _last_vh) > 0.5:
+			dirty = true
+	if not dirty:
+		for it in _items:
+			var d0: Dictionary = it
+			var m0: MeshInstance3D = d0["mi"]
+			if not is_instance_valid(m0):
+				continue
+			var lt: Transform3D = d0["last"]
+			if not m0.global_transform.is_equal_approx(lt):
+				dirty = true
+				break
+	if not dirty:
+		return
+	_force = false
+	_last_cam = cp
+	_last_fwd = cf
+	_last_fov = cam.fov
+	_last_vh = vh
+
+	var focal: float = vh / (2.0 * tan(deg_to_rad(cam.fov) * 0.5))
+	if focal < 1.0:
+		focal = 1.0
+	var wpx: float = clampf(float(Verf.P.get("width", 1.0)), 0.2, 6.0) * BASE_PX
+	var neon: float = clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0)
+	var cue: float = clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0)
+	var span: float = maxf(2.0, float(Verf.P.get("fog", 17.0)))
+	var lc: Color = Verf.scaled(Verf.CORE.lerp(Verf.HOT, 0.35), neon)
+
+	for it in _items:
+		var d: Dictionary = it
+		var mi: MeshInstance3D = d["mi"]
+		var rib: MeshInstance3D = d["rib"]
+		if not is_instance_valid(mi) or not is_instance_valid(rib):
+			continue
+		var xf: Transform3D = mi.global_transform
+		d["last"] = xf
+		var inv: Transform3D = xf.affine_inverse()
+		var lcp: Vector3 = inv * cp
+		var lcf: Vector3 = (inv.basis * cf).normalized()
+		var lcu: Vector3 = (inv.basis * cu).normalized()
+		var sc: float = maxf(xf.basis.x.length(), 0.0001)
+		var unit: float = wpx * 0.5 / (focal * sc)
+		var ea: PackedVector3Array = d["ea"]
+		var eb: PackedVector3Array = d["eb"]
+		var en: PackedVector3Array = d["en"]
+		var n: int = ea.size()
+		var lp := PackedVector3Array()
+		var lcol := PackedColorArray()
+		var li := PackedInt32Array()
+		lp.resize(n * 4)
+		lcol.resize(n * 4)
+		li.resize(n * 6)
+		for i in n:
+			var A: Vector3 = ea[i]
+			var B: Vector3 = eb[i]
+			var b: int = i * 4
+			var q: int = i * 6
+			li[q] = b
+			li[q + 1] = b + 1
+			li[q + 2] = b + 2
+			li[q + 3] = b
+			li[q + 4] = b + 2
+			li[q + 5] = b + 3
+			var dv: Vector3 = B - A
+			var dl: float = dv.length()
+			if dl < 1e-7:
+				for k in 4:
+					lp[b + k] = A
+					lcol[b + k] = Color(0, 0, 0, 0)
+				continue
+			var dd: Vector3 = dv / dl
+			var mid: Vector3 = (A + B) * 0.5
+			var to_cam: Vector3 = lcp - mid
+			var lat: Vector3 = dd.cross(to_cam)
+			if lat.length() < 1e-5:
+				lat = dd.cross(lcu)
+			if lat.length() < 1e-5:
+				lat = dd.cross(lcf)
+			if lat.length() < 1e-5:
+				lat = dd.cross(Vector3.UP)
+			if lat.length() < 1e-6:
+				lat = Vector3.RIGHT
+			lat = lat.normalized()
+			var nn: Vector3 = en[i]
+			if nn.dot(to_cam) < 0.0:
+				nn = -nn
+			var za: float = maxf((A - lcp).dot(lcf), 0.15)
+			var zb: float = maxf((B - lcp).dot(lcf), 0.15)
+			var ha: float = clampf(unit * za, 0.00005, 0.08)
+			var hb: float = clampf(unit * zb, 0.00005, 0.08)
+			var ca: Vector3 = A + nn * (LIFT + ha * 0.85)
+			var cb: Vector3 = B + nn * (LIFT + hb * 0.85)
+			lp[b] = ca - lat * ha
+			lp[b + 1] = ca + lat * ha
+			lp[b + 2] = cb + lat * hb
+			lp[b + 3] = cb - lat * hb
+			var zm: float = (za + zb) * 0.5
+			var fade: float = 1.0 - cue * 0.8 * clampf(zm / span, 0.0, 1.0)
+			var c: Color = Color(lc.r, lc.g, lc.b, clampf(fade, 0.0, 1.0))
+			lcol[b] = c
+			lcol[b + 1] = c
+			lcol[b + 2] = c
+			lcol[b + 3] = c
+		var mesh := ArrayMesh.new()
+		var a: Array = []
+		a.resize(Mesh.ARRAY_MAX)
+		a[Mesh.ARRAY_VERTEX] = lp
+		a[Mesh.ARRAY_COLOR] = lcol
+		a[Mesh.ARRAY_INDEX] = li
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		mesh.surface_set_material(0, _mat)
+		rib.mesh = mesh
+	_upd += 1

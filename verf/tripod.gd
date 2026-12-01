@@ -27,7 +27,6 @@ var _beam: MeshInstance3D
 var _beam_mat: StandardMaterial3D
 var _beam_t := 0.0
 
-
 func _glow_mat() -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -38,7 +37,6 @@ func _glow_mat() -> StandardMaterial3D:
 	m.disable_ambient_light = true
 	m.albedo_color = Color(0, 0, 0, 0)
 	return m
-
 
 func setup(scene: Node3D, meta: Dictionary) -> String:
 	h = float(meta.get("body", {}).get("h", 1.8))
@@ -59,6 +57,9 @@ func setup(scene: Node3D, meta: Dictionary) -> String:
 	var err := rig.setup(scene, meta)
 	if err != "":
 		return err
+
+	TripodLines.attach(rig)
+	print("[ВЕРФЬ] ", TripodLines.stat())
 
 	_flash_mat = _glow_mat()
 	_flash = MeshInstance3D.new()
@@ -91,6 +92,8 @@ func setup(scene: Node3D, meta: Dictionary) -> String:
 	add_child(_beam)
 	return ""
 
+func _process(delta: float) -> void:
+	TripodLines.tick(get_viewport().get_camera_3d(), delta)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if Verf.console_mode:
@@ -99,7 +102,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.physical_keycode == KEY_SPACE and grounded:
 			vy = 4.4
 			grounded = false
-
 
 func _physics_process(delta: float) -> void:
 	if rig == null:
@@ -167,7 +169,6 @@ func _physics_process(delta: float) -> void:
 
 	if live and (Input.is_physical_key_pressed(KEY_F) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
 		fire()
-
 
 func fire() -> void:
 	if fire_cd > 0.0 or rig == null:
