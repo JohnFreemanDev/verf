@@ -175,6 +175,14 @@ func _physics_process(delta: float) -> void:
 	rig.brl = lerpf(rig.brl, brl_t, minf(1.0, delta * 16.0))
 	rig.apply_pose(rig.pose(speed, phase, piv))
 
+	var push := rig.gun_push()
+	if push.length_squared() > 1e-8:
+		var pn := push.normalized()
+		var vn := velocity.dot(pn)
+		if vn < 0.0:
+			velocity -= pn * vn
+		move_and_collide(push)
+
 	var mz := rig.muzzle_local()
 	_flash.position = mz
 	var k := clampf(muzzle_t * 10.0, 0.0, 1.0)

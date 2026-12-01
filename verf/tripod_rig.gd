@@ -11,14 +11,14 @@ var brl: float = 0.0
 var height: float = 1.8
 var exclude: Array[RID] = []
 var feet_clamp: bool = true
-var gun_clamp: bool = true
+var gun_probe: bool = true
 
 const LEAN_KEYS: Array = ["chest", "neck", "head", "wpGrip", "wpMuzzle",
 	"handL", "handR", "elbowL", "elbowR", "shoulderL", "shoulderR"]
 const FOOT_MARGIN: float = 0.06
 const KNEE_MARGIN: float = 0.045
 const GUN_MARGIN: float = 0.06
-const GUN_MAX_TILT: float = 1.31
+const GUN_PUSH_MAX: float = 0.15
 
 func setup(scene: Node3D, m: Dictionary) -> String:
 	meta = m
@@ -72,6 +72,48 @@ func grip_local() -> Vector3:
 		var v: Vector3 = last_j["wpGrip"]
 		return v
 	return Vector3.ZERO
+
+func gun_push() -> Vector3:
+	if not gun_probe:
+		return Vector3.ZERO
+	if not is_inside_tree() or not Engine.is_in_physics_frame():
+		return Vector3.ZERO
+	if not last_j.has("wpGrip") or not last_j.has("wpMuzzle"):
+		return Vector3.ZERO
+	var w := get_world_3d()
+	if w == null:
+		return Vector3.ZERO
+	var space := w.direct_space_state
+	if space == null:
+		return Vector3.ZERO
+	var grip_g: Vector3 = to_global(grip_local())
+	var muz_g: Vector3 = to_global(muzzle_local())
+	var axis: Vector3 = muz_g - grip_g
+	var gl: float = axis.length()
+	if gl < 0.01:
+		return Vector3.ZERO
+	var dir: Vector3 = axis / gl
+	var q := PhysicsRayQueryParameters3D.create(grip_g, muz_g + dir * GUN_MARGIN, 0xFFFFFFFF, exclude)
+	var hit: Dictionary = space.intersect_ray(q)
+	if hit.is_empty():
+		return Vector3.ZERO
+	var hp: Vector3 = hit["position"]
+	var hn: Vector3 = hit["normal"]
+	if hn.dot(dir) > 0.0:
+		hn = -hn
+	var free: float = grip_g.distance_to(hp)
+	var pen: float = (gl + GUN_MARGIN) - free
+	if pen <= 0.002:
+		return Vector3.ZERO
+	pen = minf(pen, 0.25)
+	var push: Vector3 = hn * pen
+	push.y = 0.0
+	var pl: float = push.length()
+	if pl < 0.0005:
+		return Vector3.ZERO
+	if pl > GUN_PUSH_MAX:
+		push = push * (GUN_PUSH_MAX / pl)
+	return push
 
 func _frame_ur(up: Vector3, right: Vector3) -> Basis:
 	var u := up.normalized()
@@ -144,7 +186,7 @@ func pose(speed: float, phase: float, piv: float) -> Dictionary:
 		j["wpGrip"] = grip
 		j["wpMuzzle"] = grip + (rmz - rg)
 
-	var can_query: bool = is_inside_tree() and Engine.is_in_physics_frame()
+	var can_query: bool = feet_clamp and is_inside_tree() and Engine.is_in_physics_frame()
 	var space: PhysicsDirectSpaceState3D = null
 	var xf: Transform3D = Transform3D.IDENTITY
 	var iv: Transform3D = Transform3D.IDENTITY
@@ -156,33 +198,6 @@ func pose(speed: float, phase: float, piv: float) -> Dictionary:
 			iv = xf.affine_inverse()
 		else:
 			can_query = false
-
-	if can_query and space != null and gun_clamp and j.has("wpGrip") and j.has("wpMuzzle"):
-		var grip0: Vector3 = j["wpGrip"]
-		var muz0: Vector3 = j["wpMuzzle"]
-		var axis0: Vector3 = muz0 - grip0
-		var gl: float = axis0.length()
-		if gl > 0.01:
-			var dir0: Vector3 = axis0 / gl
-			var rot_ax: Vector3 = dir0.cross(Vector3.UP)
-			if rot_ax.length() < 1e-4:
-				rot_ax = Vector3.RIGHT
-			rot_ax = rot_ax.normalized()
-			var grip_g: Vector3 = xf * grip0
-			var ang: float = 0.0
-			for _pass in 3:
-				var cand: Vector3 = Basis(rot_ax, ang) * dir0
-				var end_g: Vector3 = xf * (grip0 + cand * (gl + GUN_MARGIN))
-				var qg := PhysicsRayQueryParameters3D.create(grip_g, end_g, 0xFFFFFFFF, exclude)
-				var hg: Dictionary = space.intersect_ray(qg)
-				if hg.is_empty():
-					break
-				var hp3: Vector3 = hg["position"]
-				var free: float = maxf(grip_g.distance_to(hp3) - GUN_MARGIN, 0.02)
-				var want: float = acos(clampf(free / gl, 0.0, 1.0))
-				ang = minf(maxf(ang, want) + 0.05, GUN_MAX_TILT)
-			if ang > 0.001:
-				j["wpMuzzle"] = grip0 + (Basis(rot_ax, ang) * dir0) * gl
 
 	for l in legs:
 		var ld: Dictionary = l
@@ -210,7 +225,7 @@ func pose(speed: float, phase: float, piv: float) -> Dictionary:
 		var bend := Vector3(cos(ang2) * 0.8, 0.5, sin(ang2) * 0.8)
 		j[kk] = _ik(hip, tgt, l1, l2, bend)
 
-		if can_query and space != null and feet_clamp:
+		if can_query and space != null:
 			var hip_g: Vector3 = xf * hip
 			var foot_g: Vector3 = xf * tgt
 			var q := PhysicsRayQueryParameters3D.create(hip_g, foot_g, 0xFFFFFFFF, exclude)
