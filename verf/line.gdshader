@@ -1,4 +1,4 @@
-// verf line v19
+// verf line v20
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -38,8 +38,6 @@ void vertex() {
 		d = vec3(1.0, 0.0, 0.0);
 	}
 
-	vec4 vp = VIEW_MATRIX * vec4(P, 1.0);
-	float z = max(-vp.z, 0.15);
 	vec3 to_cam = CAMERA_POSITION_WORLD - P;
 	vec3 fwd = -to_cam;
 	float fl = length(fwd);
@@ -48,55 +46,66 @@ void vertex() {
 	} else {
 		fwd = vec3(0.0, 0.0, 1.0);
 	}
-
-	vec3 lat = cross(d, to_cam);
-	float ll = length(lat);
-	if (ll < 1e-6) {
-		lat = cross(d, vec3(0.0, 1.0, 0.0));
-		ll = length(lat);
-	}
-	if (ll < 1e-6) {
-		lat = cross(d, vec3(1.0, 0.0, 0.0));
-		ll = length(lat);
-	}
-	if (ll > 1e-6) {
-		lat = lat / ll;
-	} else {
-		lat = vec3(1.0, 0.0, 0.0);
-	}
 	if (dot(nrm, to_cam) < 0.0) { nrm = -nrm; }
 
+	vec3 pv = cross(d, nrm);
+	float pl = length(pv);
+	if (pl < 1e-5) {
+		pv = cross(d, vec3(0.0, 1.0, 0.0));
+		pl = length(pv);
+	}
+	if (pl < 1e-5) {
+		pv = cross(d, vec3(1.0, 0.0, 0.0));
+		pl = length(pv);
+	}
+	if (pl > 1e-6) {
+		pv = pv / pl;
+	} else {
+		pv = vec3(1.0, 0.0, 0.0);
+	}
+
+	vec4 vp = VIEW_MATRIX * vec4(P, 1.0);
+	float z = max(-vp.z, 0.15);
 	float span = max(fog_span, 0.5);
 	float zn = z / span;
 	float dep = clamp(zn, 0.0, 1.0);
 
 	float taper = 0.72 - 0.28 * dep;
 	if (kind > 0.5) { taper = 1.15 - 0.45 * dep; }
-
-	float focal = max(abs(focal_px), 1.0);
 	float k = detail_k;
 	if (kind > 0.5) { k = 1.0; }
-	float hw = width_px * k * taper * 0.5 * z / focal;
+	float halfW = width_px * k * taper * 0.5;
 
-	float lz = abs(dot(lat, fwd));
-	float kcap = lz > 1e-3 ? 0.012 / lz : 1.0;
-	hw = min(hw, kcap);
-	hw = clamp(hw, 0.00005, min(0.08, z * 0.004));
-
-	if (debug_flat > 0.5) {
-		hw = 0.02;
+	mat4 VP = PROJECTION_MATRIX * VIEW_MATRIX;
+	vec4 c0 = VP * vec4(P, 1.0);
+	vec4 c1 = VP * vec4(P + pv * 0.02, 1.0);
+	vec4 e1 = VP * vec4(P + d * 0.02, 1.0);
+	float w0 = max(abs(c0.w), 1e-4);
+	float w1 = max(abs(c1.w), 1e-4);
+	float w2 = max(abs(e1.w), 1e-4);
+	vec2 sd = (c1.xy / w1 - c0.xy / w0) * res * 0.5 / 0.02;
+	vec2 dr = (e1.xy / w2 - c0.xy / w0) * res * 0.5;
+	float dL = length(dr);
+	if (dL > 1e-4) {
+		dr = dr / dL;
+	} else {
+		dr = vec2(1.0, 0.0);
 	}
+	float den = abs(dot(sd, vec2(-dr.y, dr.x)));
+	float lz = abs(dot(pv, fwd));
+	float kcap = 1.0;
+	if (lz > 1e-3) { kcap = 0.012 / lz; }
+	float hw = clamp(min(halfW / max(den, 1e-3), kcap), 0.00005, 0.06);
 
-	VERTEX = P + nrm * (0.004 + hw * 0.85) + lat * (side * hw);
+	if (debug_flat > 0.5) { hw = 0.02; }
+
+	VERTEX = P + pv * (side * hw) + nrm * 0.0008;
 	NORMAL = nrm;
 
 	float zr = max(z - 2.0, 0.0) / 7.0;
 	float dens = 1.0 / (1.0 + zr * zr * density_comp);
-	float graze = clamp(abs(dot(nrm, fwd)), 0.2, 1.0);
-	float phys = dens * (0.5 + 0.5 * graze);
 	float art = 1.0 / (1.0 + cue * 4.0 * zn * zn);
-	float br = phys * art;
-
+	float br = dens * art;
 	if (kind > 0.5) {
 		v_a = br;
 	} else {
