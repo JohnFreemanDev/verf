@@ -26,6 +26,9 @@ var _flash_mat: StandardMaterial3D
 var _beam: MeshInstance3D
 var _beam_mat: StandardMaterial3D
 var _beam_t := 0.0
+var _spark: MeshInstance3D
+var _spark_mat: StandardMaterial3D
+var _spark_t := 0.0
 
 func _glow_mat() -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -91,6 +94,21 @@ func setup(scene: Node3D, meta: Dictionary) -> String:
 	_beam.top_level = true
 	_beam.visible = false
 	add_child(_beam)
+
+	_spark_mat = _glow_mat()
+	_spark = MeshInstance3D.new()
+	_spark.set_meta("bulb", true)
+	var spm := SphereMesh.new()
+	spm.radius = 0.055
+	spm.height = 0.11
+	spm.radial_segments = 6
+	spm.rings = 4
+	_spark.mesh = spm
+	_spark.material_override = _spark_mat
+	_spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_spark.top_level = true
+	_spark.visible = false
+	add_child(_spark)
 	return ""
 
 func _process(delta: float) -> void:
@@ -111,6 +129,7 @@ func _physics_process(delta: float) -> void:
 	muzzle_t = maxf(0.0, muzzle_t - delta * 8.0)
 	shake = maxf(0.0, shake - delta * 10.0)
 	_beam_t = maxf(0.0, _beam_t - delta)
+	_spark_t = maxf(0.0, _spark_t - delta)
 
 	var live := not Verf.console_mode
 	var fwd := 0.0
@@ -168,6 +187,11 @@ func _physics_process(delta: float) -> void:
 	var bk := _beam_t / 0.13
 	_beam_mat.albedo_color = Color(hc.r * 2.0, hc.g * 2.0, hc.b * 2.0, bk)
 
+	_spark.visible = _spark_t > 0.0
+	var sk := clampf(_spark_t / 0.16, 0.0, 1.0)
+	_spark_mat.albedo_color = Color(hc.r * 2.0, hc.g * 2.0, hc.b * 2.0, sk)
+	_spark.scale = Vector3.ONE * (0.5 + 1.1 * sk)
+
 	if live and (Input.is_physical_key_pressed(KEY_F) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
 		fire()
 
@@ -187,8 +211,21 @@ func fire() -> void:
 		dir = global_transform.basis * Vector3.BACK
 	dir = dir.normalized()
 
-	_beam_t = 0.13
 	var ln := 26.0
+	var w := get_world_3d()
+	if w != null:
+		var space := w.direct_space_state
+		if space != null:
+			var q := PhysicsRayQueryParameters3D.create(m, m + dir * ln, 0xFFFFFFFF, [get_rid()])
+			var hit: Dictionary = space.intersect_ray(q)
+			if not hit.is_empty():
+				var hp: Vector3 = hit["position"]
+				var hn: Vector3 = hit["normal"]
+				ln = maxf(0.2, m.distance_to(hp))
+				_spark.global_position = hp + hn * 0.03
+				_spark_t = 0.16
+
+	_beam_t = 0.13
 	_beam.global_transform = Transform3D(
 		Basis(Quaternion(Vector3.UP, dir)).scaled(Vector3(1.0, ln, 1.0)),
 		m + dir * (ln * 0.5))

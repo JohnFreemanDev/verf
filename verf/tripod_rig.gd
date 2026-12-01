@@ -11,11 +11,14 @@ var brl: float = 0.0
 var height: float = 1.8
 var exclude: Array[RID] = []
 var feet_clamp: bool = true
+var gun_clamp: bool = true
 
 const LEAN_KEYS: Array = ["chest", "neck", "head", "wpGrip", "wpMuzzle",
 	"handL", "handR", "elbowL", "elbowR", "shoulderL", "shoulderR"]
 const FOOT_MARGIN: float = 0.06
 const KNEE_MARGIN: float = 0.045
+const GUN_MARGIN: float = 0.06
+const GUN_MAX_TILT: float = 1.31
 
 func setup(scene: Node3D, m: Dictionary) -> String:
 	meta = m
@@ -141,7 +144,7 @@ func pose(speed: float, phase: float, piv: float) -> Dictionary:
 		j["wpGrip"] = grip
 		j["wpMuzzle"] = grip + (rmz - rg)
 
-	var can_query: bool = feet_clamp and is_inside_tree() and Engine.is_in_physics_frame()
+	var can_query: bool = is_inside_tree() and Engine.is_in_physics_frame()
 	var space: PhysicsDirectSpaceState3D = null
 	var xf: Transform3D = Transform3D.IDENTITY
 	var iv: Transform3D = Transform3D.IDENTITY
@@ -153,6 +156,33 @@ func pose(speed: float, phase: float, piv: float) -> Dictionary:
 			iv = xf.affine_inverse()
 		else:
 			can_query = false
+
+	if can_query and space != null and gun_clamp and j.has("wpGrip") and j.has("wpMuzzle"):
+		var grip0: Vector3 = j["wpGrip"]
+		var muz0: Vector3 = j["wpMuzzle"]
+		var axis0: Vector3 = muz0 - grip0
+		var gl: float = axis0.length()
+		if gl > 0.01:
+			var dir0: Vector3 = axis0 / gl
+			var rot_ax: Vector3 = dir0.cross(Vector3.UP)
+			if rot_ax.length() < 1e-4:
+				rot_ax = Vector3.RIGHT
+			rot_ax = rot_ax.normalized()
+			var grip_g: Vector3 = xf * grip0
+			var ang: float = 0.0
+			for _pass in 3:
+				var cand: Vector3 = Basis(rot_ax, ang) * dir0
+				var end_g: Vector3 = xf * (grip0 + cand * (gl + GUN_MARGIN))
+				var qg := PhysicsRayQueryParameters3D.create(grip_g, end_g, 0xFFFFFFFF, exclude)
+				var hg: Dictionary = space.intersect_ray(qg)
+				if hg.is_empty():
+					break
+				var hp3: Vector3 = hg["position"]
+				var free: float = maxf(grip_g.distance_to(hp3) - GUN_MARGIN, 0.02)
+				var want: float = acos(clampf(free / gl, 0.0, 1.0))
+				ang = minf(maxf(ang, want) + 0.05, GUN_MAX_TILT)
+			if ang > 0.001:
+				j["wpMuzzle"] = grip0 + (Basis(rot_ax, ang) * dir0) * gl
 
 	for l in legs:
 		var ld: Dictionary = l
@@ -176,11 +206,11 @@ func pose(speed: float, phase: float, piv: float) -> Dictionary:
 		var l2 := (b - rk).length()
 		var hip: Vector3 = j[hk]
 		j[fk] = tgt
-		var ang := float(ld.get("ang", 0.0))
-		var bend := Vector3(cos(ang) * 0.8, 0.5, sin(ang) * 0.8)
+		var ang2 := float(ld.get("ang", 0.0))
+		var bend := Vector3(cos(ang2) * 0.8, 0.5, sin(ang2) * 0.8)
 		j[kk] = _ik(hip, tgt, l1, l2, bend)
 
-		if can_query and space != null:
+		if can_query and space != null and feet_clamp:
 			var hip_g: Vector3 = xf * hip
 			var foot_g: Vector3 = xf * tgt
 			var q := PhysicsRayQueryParameters3D.create(hip_g, foot_g, 0xFFFFFFFF, exclude)
