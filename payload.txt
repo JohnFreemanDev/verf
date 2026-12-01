@@ -1,5 +1,5 @@
 === FILE: res://verf/line.gdshader
-// verf line v17
+// verf line v18
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -13,6 +13,7 @@ uniform float fog_span = 17.0;
 uniform float strength = 1.15;
 uniform vec3 line_col = vec3(1.0, 0.1, 0.15);
 uniform float debug_flat = 0.0;
+uniform float density_comp = 1.0;
 
 varying float v_a;
 
@@ -41,6 +42,13 @@ void vertex() {
 	vec4 vp = VIEW_MATRIX * vec4(P, 1.0);
 	float z = max(-vp.z, 0.15);
 	vec3 to_cam = CAMERA_POSITION_WORLD - P;
+	vec3 view_dir = to_cam;
+	float vl = length(view_dir);
+	if (vl > 1e-6) {
+		view_dir = view_dir / vl;
+	} else {
+		view_dir = vec3(0.0, 0.0, 1.0);
+	}
 
 	vec3 lat = cross(d, to_cam);
 	float ll = length(lat);
@@ -60,7 +68,8 @@ void vertex() {
 	if (dot(nrm, to_cam) < 0.0) { nrm = -nrm; }
 
 	float span = max(fog_span, 0.5);
-	float dep = clamp(z / span, 0.0, 1.0);
+	float zn = z / span;
+	float dep = clamp(zn, 0.0, 1.0);
 
 	float taper = 0.72 - 0.28 * dep;
 	if (kind > 0.5) { taper = 1.15 - 0.45 * dep; }
@@ -78,8 +87,13 @@ void vertex() {
 	VERTEX = P + nrm * (0.004 + hw * 0.85) + lat * (side * hw);
 	NORMAL = nrm;
 
-	float zn = z / span;
-	float br = 1.0 / (1.0 + cue * 6.0 * zn * zn);
+	float zr = max(z - 2.0, 0.0) / 7.0;
+	float dens = 1.0 / (1.0 + zr * zr * density_comp);
+	float graze = clamp(abs(dot(nrm, view_dir)), 0.2, 1.0);
+	float phys = dens * (0.5 + 0.5 * graze);
+	float art = 1.0 / (1.0 + cue * 4.0 * zn * zn);
+	float br = phys * art;
+
 	if (kind > 0.5) {
 		v_a = br;
 	} else {
