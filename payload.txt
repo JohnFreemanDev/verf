@@ -1,622 +1,599 @@
-=== FILE: res://verf/tripod_rig.gd
-class_name TripodRig
+=== FILE: res://verf/room.gd
+class_name VerfRoom
 extends Node3D
 
-var meta: Dictionary = {}
-var rest: Dictionary = {}
-var legs: Array = []
-var body: Dictionary = {}
-var parts: Array = []
-var last_j: Dictionary = {}
-var brl: float = 0.0
-var height: float = 1.8
-var exclude: Array[RID] = []
-var feet_clamp: bool = true
-var gun_probe: bool = true
+const LIFT: float = 0.003
+const BASE_PX: float = 1.6
+const DETAIL_K: float = 0.63
+const CELL: float = 0.6
+const VER: String = "room v5"
 
-const LEAN_KEYS: Array = ["chest", "neck", "head", "wpGrip", "wpMuzzle",
-	"handL", "handR", "elbowL", "elbowR", "shoulderL", "shoulderR"]
-const FOOT_MARGIN: float = 0.06
-const KNEE_MARGIN: float = 0.045
-const GUN_MARGIN: float = 0.06
-const GUN_PUSH_MAX: float = 0.15
+var _mi: MeshInstance3D = null
+var _ok: bool = false
+var _spawn: Vector3 = Vector3.ZERO
+var _info: String = "комната не собрана"
+var _px: float = 0.0
+var _upd: int = 0
+var _acc: float = 0.0
+var _force: bool = true
+var _last_cam: Vector3 = Vector3(1e9, 1e9, 1e9)
+var _last_fwd: Vector3 = Vector3.ZERO
+var _last_fov: float = -1.0
+var _last_vh: float = -1.0
 
-func setup(scene: Node3D, m: Dictionary) -> String:
-	meta = m
-	if not m.has("rest") or not m.has("parts"):
-		return "в JSON нет rest/parts — это не риг"
-	var r: Dictionary = m["rest"]
-	for k in r.keys():
-		rest[String(k)] = Verf.v3(r[k])
-	if rest.is_empty():
-		return "rest пуст"
-	legs = m.get("legs", [])
-	body = m.get("body", {})
-	height = float(body.get("h", 1.8))
+var _hp: PackedVector3Array = PackedVector3Array()
+var _ht: PackedFloat32Array = PackedFloat32Array()
+var _hc: PackedColorArray = PackedColorArray()
+var _fp: PackedVector3Array = PackedVector3Array()
+var _fc: PackedColorArray = PackedColorArray()
+var _ea: PackedVector3Array = PackedVector3Array()
+var _eb: PackedVector3Array = PackedVector3Array()
+var _en: PackedVector3Array = PackedVector3Array()
+var _es: PackedByteArray = PackedByteArray()
+var _lp: PackedVector3Array = PackedVector3Array()
+var _lc: PackedColorArray = PackedColorArray()
+var _li: PackedInt32Array = PackedInt32Array()
 
-	add_child(scene)
-	var light_mat := Verf.neon_mat(1.0)
-	var plist: Array = m["parts"]
-	for i in plist.size():
-		var pd: Dictionary = plist[i]
-		var node_name := String(pd.get("node", "p%02d" % i))
-		var mi := scene.find_child(node_name, true, false) as MeshInstance3D
-		if mi == null:
-			return "узел " + node_name + " не найден в glTF"
-		parts.append({"mi": mi, "bind": pd.get("bind", {})})
-		for ld in pd.get("lights", []):
-			var bulb := MeshInstance3D.new()
-			bulb.set_meta("bulb", true)
-			var sm := SphereMesh.new()
-			sm.radius = 0.016
-			sm.height = 0.032
-			sm.radial_segments = 6
-			sm.rings = 4
-			bulb.mesh = sm
-			bulb.material_override = light_mat
-			bulb.position = Verf.v3(ld["p"])
-			bulb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mi.add_child(bulb)
+var _mat_h: StandardMaterial3D = null
+var _mat_f: StandardMaterial3D = null
+var _mat_l: StandardMaterial3D = null
 
-	last_j = rest.duplicate(true)
-	apply_pose(last_j)
-	return ""
+var _groups: Array = []
+var _ports: Array = []
+var _cells_w: PackedVector3Array = PackedVector3Array()
 
-func muzzle_local() -> Vector3:
-	if last_j.has("wpMuzzle"):
-		var v: Vector3 = last_j["wpMuzzle"]
-		return v
-	return Vector3.ZERO
+static var current: VerfRoom = null
 
-func grip_local() -> Vector3:
-	if last_j.has("wpGrip"):
-		var v: Vector3 = last_j["wpGrip"]
-		return v
-	return Vector3.ZERO
+static func from_json(path: String) -> Dictionary:
+	var inst := VerfRoom.new()
+	var res := inst.load_mesh(path)
+	if bool(res["ok"]):
+		current = inst
+	return res
 
-func gun_push() -> Vector3:
-	if not gun_probe:
+static func stat() -> String:
+	if current != null and is_instance_valid(current):
+		return current._info
+	return "комната не собрана"
+
+static func px_now() -> float:
+	if current != null and is_instance_valid(current):
+		return current._px
+	return 0.0
+
+static func updates() -> int:
+	if current != null and is_instance_valid(current):
+		return current._upd
+	return 0
+
+static func restyle() -> void:
+	if current != null and is_instance_valid(current):
+		current.rebuild()
+
+static func tick(cam: Camera3D, delta: float) -> void:
+	if current != null and is_instance_valid(current):
+		current.tick_lines(cam, delta)
+
+static func sockets() -> Array:
+	if current != null and is_instance_valid(current):
+		return current._ports
+	return []
+
+static func cells_world() -> PackedVector3Array:
+	if current != null and is_instance_valid(current):
+		return current._cells_w
+	return PackedVector3Array()
+
+func _v3(a: Variant) -> Vector3:
+	if typeof(a) != TYPE_ARRAY:
 		return Vector3.ZERO
-	if not is_inside_tree() or not Engine.is_in_physics_frame():
+	var arr: Array = a
+	if arr.size() < 3:
 		return Vector3.ZERO
-	if not last_j.has("wpGrip") or not last_j.has("wpMuzzle"):
-		return Vector3.ZERO
-	var w := get_world_3d()
-	if w == null:
-		return Vector3.ZERO
-	var space := w.direct_space_state
-	if space == null:
-		return Vector3.ZERO
-	var grip_g: Vector3 = to_global(grip_local())
-	var muz_g: Vector3 = to_global(muzzle_local())
-	var axis: Vector3 = muz_g - grip_g
-	var gl: float = axis.length()
-	if gl < 0.01:
-		return Vector3.ZERO
-	var dir: Vector3 = axis / gl
-	var q := PhysicsRayQueryParameters3D.create(grip_g, muz_g + dir * GUN_MARGIN, 0xFFFFFFFF, exclude)
-	var hit: Dictionary = space.intersect_ray(q)
-	if hit.is_empty():
-		return Vector3.ZERO
-	var hp: Vector3 = hit["position"]
-	var hn: Vector3 = hit["normal"]
-	if hn.dot(dir) > 0.0:
-		hn = -hn
-	var free: float = grip_g.distance_to(hp)
-	var pen: float = (gl + GUN_MARGIN) - free
-	if pen <= 0.002:
-		return Vector3.ZERO
-	pen = minf(pen, 0.25)
-	var push: Vector3 = hn * pen
-	push.y = 0.0
-	var pl: float = push.length()
-	if pl < 0.0005:
-		return Vector3.ZERO
-	if pl > GUN_PUSH_MAX:
-		push = push * (GUN_PUSH_MAX / pl)
-	return push
+	return Vector3(float(arr[0]), float(arr[1]), float(arr[2]))
 
-func _frame_ur(up: Vector3, right: Vector3) -> Basis:
-	var u := up.normalized()
-	var r := right - u * right.dot(u)
-	if r.length() < 1e-6:
-		r = Vector3.RIGHT if absf(u.x) < 0.9 else Vector3.BACK
-	r = r.normalized()
-	return Basis(r, u, r.cross(u))
+func _ch(x: float) -> float:
+	if x <= 0.04045:
+		return x / 12.92
+	return pow((x + 0.055) / 1.055, 2.4)
 
-func _frame_fr(fwd: Vector3, right: Vector3) -> Basis:
-	var f := fwd.normalized()
-	var r := right - f * right.dot(f)
-	if r.length() < 1e-6:
-		r = Vector3.UP if absf(f.y) < 0.9 else Vector3.RIGHT
-	r = r.normalized()
-	return Basis(r, f.cross(r), f)
+func _s2l(c: Color) -> Color:
+	return Color(_ch(c.r), _ch(c.g), _ch(c.b), c.a)
 
-func _min_rot(a: Vector3, b: Vector3) -> Basis:
-	var c := clampf(a.dot(b), -1.0, 1.0)
-	var ax := a.cross(b)
-	var s := ax.length()
-	if s < 1e-7:
-		if c > 0.0:
-			return Basis.IDENTITY
-		var p := Vector3.RIGHT if absf(a.x) < 0.9 else Vector3.UP
-		return Basis(a.cross(p).normalized(), PI)
-	return Basis(ax / s, atan2(s, c))
+func _scaled(c: Color, k: float) -> Color:
+	var l: Color = _s2l(c)
+	return Color(l.r * k, l.g * k, l.b * k, 1.0)
 
-func _ik(root_pos: Vector3, target: Vector3, l1: float, l2: float, bend: Vector3) -> Vector3:
-	var d := target - root_pos
-	var lo := absf(l1 - l2) * 1.05
-	if lo < 0.001:
-		lo = 0.001
-	var dist := clampf(d.length(), lo, (l1 + l2) * 0.995)
-	var dir := d.normalized()
-	var a := (l1 * l1 - l2 * l2 + dist * dist) / (2.0 * dist)
-	var hgt := sqrt(maxf(0.0, l1 * l1 - a * a))
-	var perp := bend - dir * bend.dot(dir)
-	if perp.length() < 1e-6:
-		perp = Vector3.BACK
-	return root_pos + dir * a + perp.normalized() * hgt
+func _read(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return {}
+	var txt: String = f.get_as_text()
+	f.close()
+	var j: Variant = JSON.parse_string(txt)
+	if typeof(j) != TYPE_DICTIONARY:
+		return {}
+	return j as Dictionary
 
-func pose(speed: float, phase: float, piv: float) -> Dictionary:
-	var s := height
-	var j: Dictionary = {}
-	for k in rest.keys():
-		j[k] = rest[k]
-
-	var sp := clampf(maxf(absf(speed) / 1.5, piv * 0.7), 0.0, 1.0)
-	var bob := sin(phase * 2.0) * s * 0.014 * sp
-	for k in j.keys():
-		var p: Vector3 = j[k]
-		j[k] = p + Vector3(0.0, bob, 0.0)
-
-	var lean := clampf(speed * 0.05, -0.1, 0.1) * s
-	for k in LEAN_KEYS:
-		if j.has(k):
-			var p2: Vector3 = j[k]
-			j[k] = p2 + Vector3(0.0, 0.0, lean)
-
-	if j.has("chest") and j.has("pelvis") and j.has("wpGrip") and j.has("wpMuzzle"):
-		var rc: Vector3 = rest["chest"]
-		var rp: Vector3 = rest["pelvis"]
-		var jc: Vector3 = j["chest"]
-		var jp: Vector3 = j["pelvis"]
-		var rg: Vector3 = rest["wpGrip"]
-		var rmz: Vector3 = rest["wpMuzzle"]
-		var mt := _min_rot((rc - rp).normalized(), (jc - jp).normalized())
-		var grip := jp + mt * (rg - rp)
-		j["wpGrip"] = grip
-		j["wpMuzzle"] = grip + (rmz - rg)
-
-	var can_query: bool = feet_clamp and is_inside_tree() and Engine.is_in_physics_frame()
-	var space: PhysicsDirectSpaceState3D = null
-	var xf: Transform3D = Transform3D.IDENTITY
-	var iv: Transform3D = Transform3D.IDENTITY
-	if can_query:
-		var w := get_world_3d()
-		if w != null:
-			space = w.direct_space_state
-			xf = global_transform
-			iv = xf.affine_inverse()
-		else:
-			can_query = false
-
-	for l in legs:
-		var ld: Dictionary = l
-		var hk := String(ld["hk"])
-		var kk := String(ld["kk"])
-		var fk := String(ld["fk"])
-		if not j.has(hk) or not rest.has(kk) or not rest.has(fk):
-			continue
-		var ph := phase + float(ld["i"]) * TAU / 3.0
-		var lift := maxf(0.0, sin(ph)) * s * 0.13 * sp
-		var b: Vector3 = rest[fk]
-		var fa := atan2(b.z, b.x)
-		var pt2 := piv * s * 0.075 * cos(ph)
-		var tgt := Vector3(
-			b.x - sin(fa) * pt2,
-			s * 0.02 + lift,
-			b.z - cos(ph) * s * 0.11 * sp + cos(fa) * pt2)
-		var rh: Vector3 = rest[hk]
-		var rk: Vector3 = rest[kk]
-		var l1 := (rk - rh).length()
-		var l2 := (b - rk).length()
-		var hip: Vector3 = j[hk]
-		j[fk] = tgt
-		var ang2 := float(ld.get("ang", 0.0))
-		var bend := Vector3(cos(ang2) * 0.8, 0.5, sin(ang2) * 0.8)
-		j[kk] = _ik(hip, tgt, l1, l2, bend)
-
-		if can_query and space != null:
-			var hip_g: Vector3 = xf * hip
-			var foot_g: Vector3 = xf * tgt
-			var q := PhysicsRayQueryParameters3D.create(hip_g, foot_g, 0xFFFFFFFF, exclude)
-			var hit: Dictionary = space.intersect_ray(q)
-			if not hit.is_empty():
-				var hp2: Vector3 = hit["position"]
-				var hn: Vector3 = hit["normal"]
-				tgt = iv * (hp2 + hn * FOOT_MARGIN)
-				j[fk] = tgt
-				j[kk] = _ik(hip, tgt, l1, l2, bend)
-			var knee_g: Vector3 = xf * (j[kk] as Vector3)
-			var q2 := PhysicsRayQueryParameters3D.create(hip_g, knee_g, 0xFFFFFFFF, exclude)
-			var hit2: Dictionary = space.intersect_ray(q2)
-			if not hit2.is_empty():
-				var kp: Vector3 = hit2["position"]
-				var kn: Vector3 = hit2["normal"]
-				j[kk] = iv * (kp + kn * KNEE_MARGIN)
-
-	return j
-
-func apply_pose(j: Dictionary) -> void:
-	last_j = j
-	for p in parts:
-		var pd: Dictionary = p
-		var mi: MeshInstance3D = pd["mi"]
-		if mi == null:
-			continue
-		var braw: Variant = pd.get("bind", {})
-		var bd: Dictionary = braw if braw is Dictionary else {}
-		mi.transform = _bind_xform(bd, j)
-
-func _bind_xform(b: Dictionary, j: Dictionary) -> Transform3D:
-	var kind := String(b.get("k", "fr"))
-
-	if kind == "axis":
-		var ka := String(b.get("a", ""))
-		var kb := String(b.get("b", ""))
-		if not rest.has(ka) or not rest.has(kb):
-			return Transform3D.IDENTITY
-		var a0: Vector3 = rest[ka]
-		var b0: Vector3 = rest[kb]
-		var a1: Vector3 = j.get(ka, a0)
-		var b1: Vector3 = j.get(kb, b0)
-		var r0 := String(b.get("r0", ""))
-		var r1 := String(b.get("r1", ""))
-		var m: Basis
-		if rest.has(r0) and rest.has(r1) and j.has(r0) and j.has(r1):
-			var ar0: Vector3 = rest[r0]
-			var ar1: Vector3 = rest[r1]
-			var jr0: Vector3 = j[r0]
-			var jr1: Vector3 = j[r1]
-			var m0 := _frame_ur(b0 - a0, ar1 - ar0)
-			var m1 := _frame_ur(b1 - a1, jr1 - jr0)
-			m = m1 * m0.transposed()
-		else:
-			m = _min_rot((b0 - a0).normalized(), (b1 - a1).normalized())
-		return Transform3D(m, a1 - m * a0)
-
-	if kind == "ur":
-		var u0 := String(b.get("u0", ""))
-		var u1 := String(b.get("u1", ""))
-		var w0 := String(b.get("r0", ""))
-		var w1 := String(b.get("r1", ""))
-		var ou := String(b.get("o", ""))
-		if not rest.has(u0) or not rest.has(u1) or not rest.has(w0) or not rest.has(w1) or not rest.has(ou):
-			return Transform3D.IDENTITY
-		var au0: Vector3 = rest[u0]
-		var au1: Vector3 = rest[u1]
-		var aw0: Vector3 = rest[w0]
-		var aw1: Vector3 = rest[w1]
-		var bu0: Vector3 = j.get(u0, au0)
-		var bu1: Vector3 = j.get(u1, au1)
-		var bw0: Vector3 = j.get(w0, aw0)
-		var bw1: Vector3 = j.get(w1, aw1)
-		var mu0 := _frame_ur(au1 - au0, aw1 - aw0)
-		var mu1 := _frame_ur(bu1 - bu0, bw1 - bw0)
-		var mu := mu1 * mu0.transposed()
-		var o0: Vector3 = rest[ou]
-		var o1: Vector3 = j.get(ou, o0)
-		return Transform3D(mu, o1 - mu * o0)
-
-	if kind == "spin":
-		var f0 := String(b.get("f0", ""))
-		var f1 := String(b.get("f1", ""))
-		var s0 := String(b.get("r0", ""))
-		var s1 := String(b.get("r1", ""))
-		var os := String(b.get("o", ""))
-		if not rest.has(f0) or not rest.has(f1) or not rest.has(s0) or not rest.has(s1) or not rest.has(os):
-			return Transform3D.IDENTITY
-		var af0: Vector3 = rest[f0]
-		var af1: Vector3 = rest[f1]
-		var as0: Vector3 = rest[s0]
-		var as1: Vector3 = rest[s1]
-		var bf0: Vector3 = j.get(f0, af0)
-		var bf1: Vector3 = j.get(f1, af1)
-		var bs0: Vector3 = j.get(s0, as0)
-		var bs1: Vector3 = j.get(s1, as1)
-		var sf0 := _frame_fr(af1 - af0, as1 - as0)
-		var sf1 := _frame_fr(bf1 - bf0, bs1 - bs0)
-		var sm := sf1 * sf0.transposed()
-		var q0: Vector3 = rest[os]
-		var q1: Vector3 = j.get(os, q0)
-		var ax: Vector3 = Verf.v3(b["ax"]) if b.has("ax") else (af1 - af0)
-		var off: Vector3 = Verf.v3(b["off"]) if b.has("off") else Vector3.ZERO
-		var axn := ax.normalized()
-		if axn.length() < 0.5:
-			axn = (af1 - af0).normalized()
-		if axn.length() < 0.5:
-			axn = Vector3.BACK
-		var c := q0 + off
-		var rm := Basis(axn, brl)
-		var ms := sm * rm
-		return Transform3D(ms, q1 + sm * (c - rm * c - q0))
-
-	var f0f := String(b.get("f0", ""))
-	var f1f := String(b.get("f1", ""))
-	var r0f := String(b.get("r0", ""))
-	var r1f := String(b.get("r1", ""))
-	var ofr := String(b.get("o", ""))
-	if not rest.has(f0f) or not rest.has(f1f) or not rest.has(r0f) or not rest.has(r1f) or not rest.has(ofr):
-		return Transform3D.IDENTITY
-	var af0f: Vector3 = rest[f0f]
-	var af1f: Vector3 = rest[f1f]
-	var ar0f: Vector3 = rest[r0f]
-	var ar1f: Vector3 = rest[r1f]
-	var bf0f: Vector3 = j.get(f0f, af0f)
-	var bf1f: Vector3 = j.get(f1f, af1f)
-	var br0f: Vector3 = j.get(r0f, ar0f)
-	var br1f: Vector3 = j.get(r1f, ar1f)
-	var mf0 := _frame_fr(af1f - af0f, ar1f - ar0f)
-	var mf1 := _frame_fr(bf1f - bf0f, br1f - br0f)
-	var mf := mf1 * mf0.transposed()
-	var oo0: Vector3 = rest[ofr]
-	var oo1: Vector3 = j.get(ofr, oo0)
-	return Transform3D(mf, oo1 - mf * oo0)
-=== FILE: res://verf/tripod.gd
-class_name Tripod
-extends CharacterBody3D
-
-var rig: TripodRig
-var casings: Casings
-
-var yaw := 0.0
-var speed := 0.0
-var phase := 0.0
-var turn := 0.0
-var piv := 0.0
-var vy := 0.0
-var grounded := true
-var grav := 14.0
-var walk_scale := 1.0
-var h := 1.8
-var shake := 0.0
-var muzzle_t := 0.0
-var brl_t := 0.0
-var fire_cd := 0.0
-var case_l := 0.02
-var case_w := 0.4
-
-var _flash: MeshInstance3D
-var _flash_mat: StandardMaterial3D
-var _beam: MeshInstance3D
-var _beam_mat: StandardMaterial3D
-var _beam_t := 0.0
-var _spark: MeshInstance3D
-var _spark_mat: StandardMaterial3D
-var _spark_t := 0.0
-
-func _glow_mat() -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
+func _mk_mat(additive: bool) -> StandardMaterial3D:
+	var m: StandardMaterial3D = StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	m.vertex_color_use_as_albedo = true
+	m.albedo_color = Color(1, 1, 1, 1)
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 	m.disable_ambient_light = true
-	m.albedo_color = Color(0, 0, 0, 0)
+	m.metallic = 0.0
+	m.roughness = 1.0
+	if additive:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		m.set("disable_fog", true)
+	else:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 	return m
 
-func setup(scene: Node3D, meta: Dictionary) -> String:
-	h = float(meta.get("body", {}).get("h", 1.8))
-	var cs: Dictionary = meta.get("case", {"l": 0.02, "w": 0.4})
-	case_l = float(cs.get("l", 0.02))
-	case_w = float(cs.get("w", 0.4))
+func _newell(vs: Array, V: Array) -> Vector3:
+	var cnt: int = vs.size()
+	if cnt < 3:
+		return Vector3.UP
+	var n: Vector3 = Vector3.ZERO
+	for i in cnt:
+		var a: Vector3 = _v3(V[int(vs[i])])
+		var b: Vector3 = _v3(V[int(vs[(i + 1) % cnt])])
+		n.x += (a.y - b.y) * (a.z + b.z)
+		n.y += (a.z - b.z) * (a.x + b.x)
+		n.z += (a.x - b.x) * (a.y + b.y)
+	if n.length() < 1e-7:
+		return Vector3.UP
+	return n.normalized()
 
-	var col := CollisionShape3D.new()
-	var cap := CapsuleShape3D.new()
-	cap.radius = 0.42
-	cap.height = maxf(1.2, h * 0.98)
-	col.shape = cap
-	col.position = Vector3(0.0, cap.height * 0.5, 0.0)
-	add_child(col)
+func _colors() -> void:
+	var shell: float = clampf(float(Verf.P.get("shell", 0.8)), 0.05, 1.0)
+	var neon: float = clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0)
+	var facek: float = clampf(float(Verf.P.get("face", 0.55)), 0.0, 2.0)
+	var f: float = 0.45 + 0.55 * shell
+	var bg: Color = Verf.BG
+	var core: Color = Verf.CORE
+	for i in _ht.size():
+		var t: float = clampf(_ht[i] * f, 0.0, 0.96)
+		_hc[i] = _s2l(bg.lerp(core, t))
+	var fc: Color = _scaled(Verf.CORE.lerp(Verf.HOT, 0.5), neon * facek)
+	for i in _fp.size():
+		_fc[i] = fc
 
-	rig = TripodRig.new()
-	add_child(rig)
-	var err := rig.setup(scene, meta)
-	if err != "":
-		return err
-	rig.exclude = [get_rid()]
+func _mesh() -> ArrayMesh:
+	var mesh: ArrayMesh = ArrayMesh.new()
+	if _hp.size() > 0:
+		var a: Array = []
+		a.resize(Mesh.ARRAY_MAX)
+		a[Mesh.ARRAY_VERTEX] = _hp
+		a[Mesh.ARRAY_COLOR] = _hc
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		mesh.surface_set_material(0, _mat_h)
+	if _fp.size() > 0:
+		var a2: Array = []
+		a2.resize(Mesh.ARRAY_MAX)
+		a2[Mesh.ARRAY_VERTEX] = _fp
+		a2[Mesh.ARRAY_COLOR] = _fc
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a2)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, _mat_f)
+	if _lp.size() > 0:
+		var a3: Array = []
+		a3.resize(Mesh.ARRAY_MAX)
+		a3[Mesh.ARRAY_VERTEX] = _lp
+		a3[Mesh.ARRAY_COLOR] = _lc
+		a3[Mesh.ARRAY_INDEX] = _li
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a3)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, _mat_l)
+	return mesh
 
-	TripodLines.attach(rig)
-	print("[ВЕРФЬ] ", TripodLines.stat())
-
-	_flash_mat = _glow_mat()
-	_flash = MeshInstance3D.new()
-	_flash.set_meta("bulb", true)
-	var sm := SphereMesh.new()
-	sm.radius = 0.10
-	sm.height = 0.20
-	sm.radial_segments = 8
-	sm.rings = 6
-	_flash.mesh = sm
-	_flash.material_override = _flash_mat
-	_flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_flash.visible = false
-	add_child(_flash)
-
-	_beam_mat = _glow_mat()
-	_beam = MeshInstance3D.new()
-	_beam.set_meta("bulb", true)
-	var cm := CylinderMesh.new()
-	cm.top_radius = 0.022
-	cm.bottom_radius = 0.022
-	cm.height = 1.0
-	cm.radial_segments = 6
-	cm.rings = 1
-	_beam.mesh = cm
-	_beam.material_override = _beam_mat
-	_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_beam.top_level = true
-	_beam.visible = false
-	add_child(_beam)
-
-	_spark_mat = _glow_mat()
-	_spark = MeshInstance3D.new()
-	_spark.set_meta("bulb", true)
-	var spm := SphereMesh.new()
-	spm.radius = 0.055
-	spm.height = 0.11
-	spm.radial_segments = 6
-	spm.rings = 4
-	_spark.mesh = spm
-	_spark.material_override = _spark_mat
-	_spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_spark.top_level = true
-	_spark.visible = false
-	add_child(_spark)
-	return ""
-
-func _process(delta: float) -> void:
-	TripodLines.tick(get_viewport().get_camera_3d(), delta)
-
-func _unhandled_input(event: InputEvent) -> void:
-	if Verf.console_mode:
+func rebuild() -> void:
+	if not _ok:
 		return
-	if event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == KEY_SPACE and grounded:
-			vy = 4.4
-			grounded = false
-
-func _physics_process(delta: float) -> void:
-	if rig == null:
+	if _mi == null:
 		return
-	fire_cd = maxf(0.0, fire_cd - delta)
-	muzzle_t = maxf(0.0, muzzle_t - delta * 8.0)
-	shake = maxf(0.0, shake - delta * 10.0)
-	_beam_t = maxf(0.0, _beam_t - delta)
-	_spark_t = maxf(0.0, _spark_t - delta)
-
-	var live := not Verf.console_mode
-	var fwd := 0.0
-	var trn := 0.0
-	var run := 1.0
-	if live:
-		if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
-			fwd += 1.0
-		if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):
-			fwd -= 1.0
-		if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
-			trn += 1.0
-		if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
-			trn -= 1.0
-		run = 1.85 if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0
-
-	speed += (fwd * 1.55 * walk_scale * run - speed) * minf(1.0, delta * 9.0)
-	yaw += trn * 2.3 * delta
-	turn = lerpf(turn, trn, minf(1.0, delta * 7.0))
-	rotation.y = yaw
-
-	velocity.x = sin(yaw) * speed
-	velocity.z = cos(yaw) * speed
-	vy -= grav * delta
-	velocity.y = vy
-	move_and_slide()
-	if is_on_floor():
-		if not grounded and vy < -0.6:
-			shake = maxf(shake, 0.5)
-		vy = 0.0
-		grounded = true
-	else:
-		grounded = false
-
-	var stride := h * 0.17
-	var pv := absf(turn) * (1.0 - clampf(absf(speed) / 1.2, 0.0, 1.0))
-	piv = pv if grounded else 0.0
-	if grounded and (absf(speed) > 0.05 or pv > 0.06):
-		var den := 2.0 * stride * (0.35 + 0.65 * clampf(absf(speed) / 2.2, 0.0, 1.0))
-		var wr := absf(speed) / maxf(den, 0.0001) * TAU * (1.0 if speed >= 0.0 else -1.0)
-		phase += (wr + pv * TAU * 1.05 * (-1.0 if turn < 0.0 else 1.0)) * delta
-
-	rig.brl = lerpf(rig.brl, brl_t, minf(1.0, delta * 16.0))
-	rig.apply_pose(rig.pose(speed, phase, piv))
-
-	var push := rig.gun_push()
-	if push.length_squared() > 1e-8:
-		var pn := push.normalized()
-		var vn := velocity.dot(pn)
-		if vn < 0.0:
-			velocity -= pn * vn
-		move_and_collide(push)
-
-	var mz := rig.muzzle_local()
-	_flash.position = mz
-	var k := clampf(muzzle_t * 10.0, 0.0, 1.0)
-	_flash.visible = k > 0.01
-	_flash.scale = Vector3.ONE * (0.6 + 0.8 * k)
-	var hc := Verf.s2l(Verf.HOT)
-	_flash_mat.albedo_color = Color(hc.r * 2.0, hc.g * 2.0, hc.b * 2.0, k)
-
-	_beam.visible = _beam_t > 0.0
-	var bk := _beam_t / 0.13
-	_beam_mat.albedo_color = Color(hc.r * 2.0, hc.g * 2.0, hc.b * 2.0, bk)
-
-	_spark.visible = _spark_t > 0.0
-	var sk := clampf(_spark_t / 0.16, 0.0, 1.0)
-	_spark_mat.albedo_color = Color(hc.r * 2.0, hc.g * 2.0, hc.b * 2.0, sk)
-	_spark.scale = Vector3.ONE * (0.5 + 1.1 * sk)
-
-	if live and (Input.is_physical_key_pressed(KEY_F) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
-		fire()
-
-func fire() -> void:
-	if fire_cd > 0.0 or rig == null:
+	if not is_instance_valid(_mi):
 		return
-	fire_cd = 0.18
-	muzzle_t = 0.1
-	shake = maxf(shake, 0.7)
-	brl_t += TAU / 3.0
-	speed -= 0.35
+	_colors()
+	_force = true
+	_mi.mesh = _mesh()
+	for si in _mi.mesh.get_surface_count():
+		_mi.set_surface_override_material(si, null)
 
-	var m := rig.to_global(rig.muzzle_local())
-	var g := rig.to_global(rig.grip_local())
-	var dir := m - g
-	if dir.length() < 0.0001:
-		dir = global_transform.basis * Vector3.BACK
-	dir = dir.normalized()
-
-	var ln := 26.0
-	var w := get_world_3d()
-	if w != null:
-		var space := w.direct_space_state
-		if space != null:
-			var q := PhysicsRayQueryParameters3D.create(m, m + dir * ln, 0xFFFFFFFF, [get_rid()])
-			var hit: Dictionary = space.intersect_ray(q)
-			if not hit.is_empty():
-				var hp: Vector3 = hit["position"]
-				var hn: Vector3 = hit["normal"]
-				ln = maxf(0.2, m.distance_to(hp))
-				_spark.global_position = hp + hn * 0.03
-				_spark_t = 0.16
-
-	_beam_t = 0.13
-	_beam.global_transform = Transform3D(
-		Basis(Quaternion(Vector3.UP, dir)).scaled(Vector3(1.0, ln, 1.0)),
-		m + dir * (ln * 0.5))
-
-	if casings == null:
+func tick_lines(cam: Camera3D, delta: float) -> void:
+	if not _ok:
 		return
-	var side := dir.cross(Vector3.UP)
-	if side.length() < 0.0001:
-		side = Vector3.RIGHT
-	side = side.normalized()
-	var hl := h * case_l
-	var ev := pow(0.012 / maxf(case_l, 0.0001), 0.4)
-	var ep := g + dir * 0.12
-	casings.spawn(
-		Vector3(ep.x, ep.y + hl, ep.z),
-		Vector3(
-			(side.x * 2.1 + randf_range(-0.3, 0.3)) * ev,
-			(1.5 + randf_range(0.0, 0.8)) * ev,
-			(side.z * 2.1 + randf_range(-0.3, 0.3)) * ev),
-		hl, hl * case_w,
-		(12.0 + randf_range(0.0, 12.0)) * (0.012 / maxf(case_l, 0.0001)))
+	if _mi == null or cam == null:
+		return
+	if not is_instance_valid(_mi):
+		return
+	if not is_inside_tree():
+		return
+	_acc += delta
+	var cp: Vector3 = cam.global_position
+	var cf: Vector3 = -cam.global_transform.basis.z
+	var cu: Vector3 = cam.global_transform.basis.y
+	var vh: float = float(Verf.view_size.y)
+	var dirty: bool = _force
+	if not dirty:
+		if cp.distance_to(_last_cam) > 0.015:
+			dirty = true
+		elif cf.dot(_last_fwd) < 0.99995:
+			dirty = true
+		elif absf(cam.fov - _last_fov) > 0.01:
+			dirty = true
+		elif absf(vh - _last_vh) > 0.5:
+			dirty = true
+	if not dirty:
+		return
+	if _acc < 0.08 and not _force:
+		return
+	_acc = 0.0
+	_force = false
+	_last_cam = cp
+	_last_fwd = cf
+	_last_fov = cam.fov
+	_last_vh = vh
+
+	var focal: float = vh / (2.0 * tan(deg_to_rad(cam.fov) * 0.5))
+	if focal < 1.0:
+		focal = 1.0
+	var wpx: float = clampf(float(Verf.P.get("width", 1.0)), 0.2, 6.0) * BASE_PX
+	_px = wpx
+	var inner: float = clampf(float(Verf.P.get("inner", 0.59)), 0.0, 1.0)
+	var neon: float = clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0)
+	var cue: float = clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0)
+	var span: float = maxf(2.0, float(Verf.P.get("fog", 17.0)))
+	var lc: Color = _scaled(Verf.CORE.lerp(Verf.HOT, 0.35), neon)
+
+	var n: int = _ea.size()
+	for i in n:
+		var A: Vector3 = _ea[i]
+		var B: Vector3 = _eb[i]
+		var mid: Vector3 = (A + B) * 0.5
+		var to_cam: Vector3 = cp - mid
+		var dv: Vector3 = B - A
+		var dl: float = dv.length()
+		if dl < 1e-7:
+			continue
+		var d: Vector3 = dv / dl
+		var lat_dir: Vector3 = d.cross(to_cam)
+		if lat_dir.length() < 1e-5:
+			lat_dir = d.cross(cu)
+		if lat_dir.length() < 1e-5:
+			lat_dir = d.cross(cf)
+		if lat_dir.length() < 1e-5:
+			continue
+		lat_dir = lat_dir.normalized()
+		var nn: Vector3 = _en[i]
+		if nn.dot(to_cam) < 0.0:
+			nn = -nn
+		var za: float = maxf((A - cp).dot(cf), 0.15)
+		var zb: float = maxf((B - cp).dot(cf), 0.15)
+		var strong: bool = _es[i] != 0
+		var k: float = DETAIL_K
+		if strong:
+			k = 1.0
+		var unit: float = wpx * k * 0.5 / focal
+		var ha: float = clampf(unit * za, 0.0002, 0.08)
+		var hb: float = clampf(unit * zb, 0.0002, 0.08)
+		var ca: Vector3 = A + nn * (LIFT + ha * 0.85)
+		var cb: Vector3 = B + nn * (LIFT + hb * 0.85)
+		var la: Vector3 = lat_dir * ha
+		var lb: Vector3 = lat_dir * hb
+		var b: int = i * 4
+		_lp[b] = ca - la
+		_lp[b + 1] = ca + la
+		_lp[b + 2] = cb + lb
+		_lp[b + 3] = cb - lb
+		var zm: float = (za + zb) * 0.5
+		var fade: float = 1.0 - cue * 0.8 * clampf(zm / span, 0.0, 1.0)
+		var alpha: float = fade
+		if not strong:
+			alpha = fade * inner * 0.9
+		var c: Color = Color(lc.r, lc.g, lc.b, clampf(alpha, 0.0, 1.0))
+		_lc[b] = c
+		_lc[b + 1] = c
+		_lc[b + 2] = c
+		_lc[b + 3] = c
+	_upd += 1
+	_mi.mesh = _mesh()
+	for si in _mi.mesh.get_surface_count():
+		_mi.set_surface_override_material(si, null)
+
+func load_mesh(path: String) -> Dictionary:
+	var res: Dictionary = {"ok": false, "why": "", "node": null,
+		"faces": PackedVector3Array(), "spawn": Vector3.ZERO, "info": ""}
+	var j: Dictionary = _read(path)
+	if j.is_empty():
+		res["why"] = "не читается " + path
+		return res
+	var parts: Array = j.get("parts", [])
+	if parts.is_empty():
+		res["why"] = "в json нет массива parts"
+		return res
+
+	_hp = PackedVector3Array()
+	_ht = PackedFloat32Array()
+	_fp = PackedVector3Array()
+	_ea = PackedVector3Array()
+	_eb = PackedVector3Array()
+	_en = PackedVector3Array()
+	_es = PackedByteArray()
+	_groups = j.get("groups", [])
+	_ports = []
+	_cells_w = PackedVector3Array()
+
+	var ld: Vector3 = Vector3(-0.42, 0.78, -0.46).normalized()
+	var tiles: Array[Vector3] = []
+	var mn: Vector3 = Vector3(1e18, 1e18, 1e18)
+	var mx: Vector3 = Vector3(-1e18, -1e18, -1e18)
+	for p in parts:
+		var pd: Dictionary = p
+		var raw0: Array = pd.get("V", [])
+		for a in raw0:
+			var q: Vector3 = _v3(a)
+			mn.x = minf(mn.x, q.x)
+			mn.y = minf(mn.y, q.y)
+			mn.z = minf(mn.z, q.z)
+			mx.x = maxf(mx.x, q.x)
+			mx.y = maxf(mx.y, q.y)
+			mx.z = maxf(mx.z, q.z)
+	if mn.x > mx.x:
+		res["why"] = "геометрия пуста"
+		return res
+	var maxd: float = maxf(mx.x - mn.x, maxf(mx.y - mn.y, mx.z - mn.z))
+	var nf: int = 0
+	var ne: int = 0
+	var ns: int = 0
+
+	for p in parts:
+		var pd: Dictionary = p
+		var raw: Array = pd.get("V", [])
+		var V: Array[Vector3] = []
+		for a in raw:
+			V.append(_v3(a))
+		if V.is_empty():
+			continue
+		var F: Array = pd.get("F", [])
+		var E: Array = pd.get("E", [])
+		var FN: Array[Vector3] = []
+		var FC: Array[Vector3] = []
+
+		for f in F:
+			var fd: Dictionary = f
+			var vs: Array = fd.get("v", [])
+			if vs.size() < 3:
+				FN.append(Vector3.UP)
+				FC.append(Vector3.ZERO)
+				continue
+			var n: Vector3 = Vector3.ZERO
+			if fd.has("n"):
+				n = _v3(fd["n"])
+			if n.length() < 0.5:
+				n = _newell(vs, raw)
+			var c: Vector3 = Vector3.ZERO
+			for i in vs:
+				c += V[int(i)]
+			c /= float(vs.size())
+			FN.append(n)
+			FC.append(c)
+			nf += 1
+			var em: int = int(fd.get("em", 0))
+			var gl: int = int(fd.get("glass", 0))
+			var gt: int = int(fd.get("gate", 0))
+			var glow: bool = em != 0 or gl != 0 or gt != 0
+			if not glow:
+				if n.y > 0.85 and c.y > -0.03 and c.y < 0.06:
+					tiles.append(c)
+			var lam: float = clampf(n.dot(ld) * 0.5 + 0.5, 0.0, 1.0)
+			var tone: float = 0.30 + 0.42 * lam
+			for i in range(1, vs.size() - 1):
+				var tri: Array = [0, i, i + 1]
+				for kk in tri:
+					var q2: Vector3 = V[int(vs[int(kk)])]
+					if glow:
+						_fp.append(q2 + n * LIFT)
+					else:
+						_hp.append(q2)
+						_ht.append(tone)
+
+		var adj: Dictionary = {}
+		for fi in F.size():
+			var fd2: Dictionary = F[fi]
+			var vs2: Array = fd2.get("v", [])
+			var cnt2: int = vs2.size()
+			for i in cnt2:
+				var a2: int = int(vs2[i])
+				var b2: int = int(vs2[(i + 1) % cnt2])
+				var key: int = mini(a2, b2) * 1000000 + maxi(a2, b2)
+				if not adj.has(key):
+					adj[key] = []
+				var lst: Array = adj[key]
+				lst.append(fi)
+
+		for e in E:
+			if typeof(e) != TYPE_ARRAY:
+				continue
+			var ea: Array = e
+			if ea.size() < 2:
+				continue
+			var ai: int = int(ea[0])
+			var bi: int = int(ea[1])
+			if ai >= V.size() or bi >= V.size():
+				continue
+			var A: Vector3 = V[ai]
+			var B: Vector3 = V[bi]
+			var dv: Vector3 = B - A
+			var dl: float = dv.length()
+			if dl < 1e-7:
+				continue
+			ne += 1
+			var d: Vector3 = dv / dl
+			var is_free: bool = false
+			if ea.size() > 2:
+				is_free = int(ea[2]) != 0
+			var N: Vector3 = Vector3.ZERO
+			if ea.size() > 3:
+				if typeof(ea[3]) == TYPE_ARRAY:
+					N = _v3(ea[3])
+			var key2: int = mini(ai, bi) * 1000000 + maxi(ai, bi)
+			var fs: Array = adj.get(key2, [])
+			if N.length() < 0.5:
+				if fs.size() == 1:
+					N = FN[int(fs[0])]
+				elif fs.size() >= 2:
+					var n1: Vector3 = FN[int(fs[0])]
+					var n2: Vector3 = FN[int(fs[1])]
+					if n1.dot(n2) >= 0.4:
+						N = (n1 + n2).normalized()
+					else:
+						N = n1
+			if N.length() < 0.5 and is_free:
+				var mid0: Vector3 = (A + B) * 0.5
+				var tol: float = maxf(maxd * 0.0005, dl * 0.02)
+				var bd: float = 1e18
+				var lim: int = mini(F.size(), 160)
+				for fi2 in lim:
+					var nn2: Vector3 = FN[fi2]
+					var cc0: Vector3 = FC[fi2]
+					if absf(nn2.dot(A - cc0)) > tol:
+						continue
+					if absf(nn2.dot(B - cc0)) > tol:
+						continue
+					if absf(nn2.dot(dv)) > dl * 0.05:
+						continue
+					var dd: float = cc0.distance_to(mid0)
+					if dd < bd:
+						bd = dd
+						N = nn2
+			if N.length() < 0.5:
+				var ref: Vector3 = Vector3.UP
+				if absf(d.y) >= 0.9:
+					ref = Vector3.RIGHT
+				N = d.cross(ref)
+				if N.length() < 1e-6:
+					N = Vector3.UP
+			N = N.normalized()
+
+			var strong: bool = true
+			if is_free:
+				strong = false
+			elif fs.size() >= 2:
+				var m1: Vector3 = FN[int(fs[0])]
+				var m2: Vector3 = FN[int(fs[1])]
+				strong = m1.dot(m2) < 0.4
+			if strong:
+				ns += 1
+
+			_ea.append(A)
+			_eb.append(B)
+			_en.append(N)
+			if strong:
+				_es.append(1)
+			else:
+				_es.append(0)
+
+	if _hp.is_empty() and _ea.is_empty():
+		res["why"] = "ни одной грани не собралось"
+		return res
+
+	var n: int = _ea.size()
+	_lp.resize(n * 4)
+	_lc.resize(n * 4)
+	_li.resize(n * 6)
+	for i in n:
+		var up: Vector3 = _en[i] * LIFT
+		var lat: Vector3 = _en[i].cross(Vector3.UP) * 0.004
+		if lat.length() < 1e-6:
+			lat = Vector3.RIGHT * 0.004
+		var b: int = i * 4
+		_lp[b] = _ea[i] + up - lat
+		_lp[b + 1] = _ea[i] + up + lat
+		_lp[b + 2] = _eb[i] + up + lat
+		_lp[b + 3] = _eb[i] + up - lat
+		var c: Color = Color(1.0, 0.4, 0.5, 1.0)
+		_lc[b] = c
+		_lc[b + 1] = c
+		_lc[b + 2] = c
+		_lc[b + 3] = c
+		var q: int = i * 6
+		_li[q] = b
+		_li[q + 1] = b + 1
+		_li[q + 2] = b + 2
+		_li[q + 3] = b
+		_li[q + 4] = b + 2
+		_li[q + 5] = b + 3
+
+	_hc.resize(_ht.size())
+	_fc.resize(_fp.size())
+	_mat_h = _mk_mat(false)
+	_mat_f = _mk_mat(true)
+	_mat_l = _mk_mat(true)
+	_colors()
+
+	var nav: Array = j.get("nav", [])
+	for gi in _groups.size():
+		var gd: Dictionary = _groups[gi]
+		var xf := Transform3D(Basis(Vector3.UP, float(gd.get("rot", 0.0))), _v3(gd.get("off", [0, 0, 0])))
+		if gi >= nav.size():
+			continue
+		var nd: Dictionary = nav[gi]
+		var cells: Array = nd.get("cells", [])
+		for cv in cells:
+			if typeof(cv) != TYPE_ARRAY:
+				continue
+			var ca: Array = cv
+			if ca.size() < 2:
+				continue
+			_cells_w.append(xf * Vector3(float(ca[0]) * CELL, 0.0, float(ca[1]) * CELL))
+		var ports: Array = nd.get("ports", [])
+		for pv in ports:
+			if typeof(pv) != TYPE_DICTIONARY:
+				continue
+			var pd2: Dictionary = pv
+			_ports.append({
+				"gi": gi,
+				"d": String(pd2.get("d", "")),
+				"center": xf * _v3(pd2.get("center", [0, 0, 0])),
+				"n": (xf.basis * _v3(pd2.get("n", [0, 0, 1]))).normalized(),
+				"u": (xf.basis * _v3(pd2.get("U", [1, 0, 0]))).normalized(),
+				"v": (xf.basis * _v3(pd2.get("V", [0, 1, 0]))).normalized(),
+				"bw": float(pd2.get("bw", 0.6)),
+				"bh": float(pd2.get("bh", 0.9)),
+				"kind": int(pd2.get("kind", 0))})
+
+	_spawn = Vector3((mn.x + mx.x) * 0.5, 0.0, (mn.z + mx.z) * 0.5)
+	if not tiles.is_empty():
+		var best: Vector3 = tiles[0]
+		var bd2: float = 1e18
+		for t in tiles:
+			var d2: float = Vector2(t.x - _spawn.x, t.z - _spawn.z).length_squared()
+			if d2 < bd2:
+				bd2 = d2
+				best = t
+		_spawn = Vector3(best.x, best.y, best.z)
+
+	_info = "%s · частей %d · граней %d · рёбер %d (контур %d / деталь %d) · портов %d · клеток %d" % [
+		VER, parts.size(), nf, ne, ns, ne - ns, _ports.size(), _cells_w.size()]
+
+	name = "Room"
+	_mi = MeshInstance3D.new()
+	_mi.name = "RoomMesh"
+	_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_mi)
+	_ok = true
+	_force = true
+	_upd = 0
+	_mi.mesh = _mesh()
+
+	res["ok"] = true
+	res["node"] = self
+	res["faces"] = _hp
+	res["spawn"] = _spawn
+	res["info"] = _info
+	return res

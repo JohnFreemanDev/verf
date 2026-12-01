@@ -1,51 +1,89 @@
 class_name VerfRoom
-extends RefCounted
+extends Node3D
 
 const LIFT: float = 0.003
 const BASE_PX: float = 1.6
 const DETAIL_K: float = 0.63
-const VER: String = "room v3"
+const CELL: float = 0.6
+const VER: String = "room v5"
 
-static var _mi: MeshInstance3D = null
-static var _ok: bool = false
-static var _spawn: Vector3 = Vector3.ZERO
-static var _info: String = "комната не собрана"
-static var _px: float = 0.0
-static var _upd: int = 0
-static var _acc: float = 0.0
-static var _force: bool = true
-static var _last_cam: Vector3 = Vector3(1e9, 1e9, 1e9)
-static var _last_fwd: Vector3 = Vector3.ZERO
-static var _last_fov: float = -1.0
-static var _last_vh: float = -1.0
+var _mi: MeshInstance3D = null
+var _ok: bool = false
+var _spawn: Vector3 = Vector3.ZERO
+var _info: String = "комната не собрана"
+var _px: float = 0.0
+var _upd: int = 0
+var _acc: float = 0.0
+var _force: bool = true
+var _last_cam: Vector3 = Vector3(1e9, 1e9, 1e9)
+var _last_fwd: Vector3 = Vector3.ZERO
+var _last_fov: float = -1.0
+var _last_vh: float = -1.0
 
-static var _hp: PackedVector3Array = PackedVector3Array()
-static var _ht: PackedFloat32Array = PackedFloat32Array()
-static var _hc: PackedColorArray = PackedColorArray()
-static var _fp: PackedVector3Array = PackedVector3Array()
-static var _fc: PackedColorArray = PackedColorArray()
-static var _ea: PackedVector3Array = PackedVector3Array()
-static var _eb: PackedVector3Array = PackedVector3Array()
-static var _en: PackedVector3Array = PackedVector3Array()
-static var _es: PackedByteArray = PackedByteArray()
-static var _lp: PackedVector3Array = PackedVector3Array()
-static var _lc: PackedColorArray = PackedColorArray()
-static var _li: PackedInt32Array = PackedInt32Array()
+var _hp: PackedVector3Array = PackedVector3Array()
+var _ht: PackedFloat32Array = PackedFloat32Array()
+var _hc: PackedColorArray = PackedColorArray()
+var _fp: PackedVector3Array = PackedVector3Array()
+var _fc: PackedColorArray = PackedColorArray()
+var _ea: PackedVector3Array = PackedVector3Array()
+var _eb: PackedVector3Array = PackedVector3Array()
+var _en: PackedVector3Array = PackedVector3Array()
+var _es: PackedByteArray = PackedByteArray()
+var _lp: PackedVector3Array = PackedVector3Array()
+var _lc: PackedColorArray = PackedColorArray()
+var _li: PackedInt32Array = PackedInt32Array()
 
-static var _mat_h: StandardMaterial3D = null
-static var _mat_f: StandardMaterial3D = null
-static var _mat_l: StandardMaterial3D = null
+var _mat_h: StandardMaterial3D = null
+var _mat_f: StandardMaterial3D = null
+var _mat_l: StandardMaterial3D = null
+
+var _groups: Array = []
+var _ports: Array = []
+var _cells_w: PackedVector3Array = PackedVector3Array()
+
+static var current: VerfRoom = null
+
+static func from_json(path: String) -> Dictionary:
+	var inst := VerfRoom.new()
+	var res := inst.load_mesh(path)
+	if bool(res["ok"]):
+		current = inst
+	return res
 
 static func stat() -> String:
-	return _info
+	if current != null and is_instance_valid(current):
+		return current._info
+	return "комната не собрана"
 
 static func px_now() -> float:
-	return _px
+	if current != null and is_instance_valid(current):
+		return current._px
+	return 0.0
 
 static func updates() -> int:
-	return _upd
+	if current != null and is_instance_valid(current):
+		return current._upd
+	return 0
 
-static func _v3(a: Variant) -> Vector3:
+static func restyle() -> void:
+	if current != null and is_instance_valid(current):
+		current.rebuild()
+
+static func tick(cam: Camera3D, delta: float) -> void:
+	if current != null and is_instance_valid(current):
+		current.tick_lines(cam, delta)
+
+static func sockets() -> Array:
+	if current != null and is_instance_valid(current):
+		return current._ports
+	return []
+
+static func cells_world() -> PackedVector3Array:
+	if current != null and is_instance_valid(current):
+		return current._cells_w
+	return PackedVector3Array()
+
+func _v3(a: Variant) -> Vector3:
 	if typeof(a) != TYPE_ARRAY:
 		return Vector3.ZERO
 	var arr: Array = a
@@ -53,19 +91,19 @@ static func _v3(a: Variant) -> Vector3:
 		return Vector3.ZERO
 	return Vector3(float(arr[0]), float(arr[1]), float(arr[2]))
 
-static func _ch(x: float) -> float:
+func _ch(x: float) -> float:
 	if x <= 0.04045:
 		return x / 12.92
 	return pow((x + 0.055) / 1.055, 2.4)
 
-static func _s2l(c: Color) -> Color:
+func _s2l(c: Color) -> Color:
 	return Color(_ch(c.r), _ch(c.g), _ch(c.b), c.a)
 
-static func _scaled(c: Color, k: float) -> Color:
+func _scaled(c: Color, k: float) -> Color:
 	var l: Color = _s2l(c)
 	return Color(l.r * k, l.g * k, l.b * k, 1.0)
 
-static func _read(path: String) -> Dictionary:
+func _read(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		return {}
 	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
@@ -78,7 +116,7 @@ static func _read(path: String) -> Dictionary:
 		return {}
 	return j as Dictionary
 
-static func _mk_mat(additive: bool) -> StandardMaterial3D:
+func _mk_mat(additive: bool) -> StandardMaterial3D:
 	var m: StandardMaterial3D = StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.vertex_color_use_as_albedo = true
@@ -97,7 +135,7 @@ static func _mk_mat(additive: bool) -> StandardMaterial3D:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 	return m
 
-static func _newell(vs: Array, V: Array) -> Vector3:
+func _newell(vs: Array, V: Array) -> Vector3:
 	var cnt: int = vs.size()
 	if cnt < 3:
 		return Vector3.UP
@@ -112,7 +150,7 @@ static func _newell(vs: Array, V: Array) -> Vector3:
 		return Vector3.UP
 	return n.normalized()
 
-static func _colors() -> void:
+func _colors() -> void:
 	var shell: float = clampf(float(Verf.P.get("shell", 0.8)), 0.05, 1.0)
 	var neon: float = clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0)
 	var facek: float = clampf(float(Verf.P.get("face", 0.55)), 0.0, 2.0)
@@ -126,7 +164,7 @@ static func _colors() -> void:
 	for i in _fp.size():
 		_fc[i] = fc
 
-static func _mesh() -> ArrayMesh:
+func _mesh() -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
 	if _hp.size() > 0:
 		var a: Array = []
@@ -152,7 +190,7 @@ static func _mesh() -> ArrayMesh:
 		mesh.surface_set_material(mesh.get_surface_count() - 1, _mat_l)
 	return mesh
 
-static func rebuild() -> void:
+func rebuild() -> void:
 	if not _ok:
 		return
 	if _mi == null:
@@ -165,15 +203,14 @@ static func rebuild() -> void:
 	for si in _mi.mesh.get_surface_count():
 		_mi.set_surface_override_material(si, null)
 
-static func restyle() -> void:
-	rebuild()
-
-static func tick(cam: Camera3D, delta: float) -> void:
+func tick_lines(cam: Camera3D, delta: float) -> void:
 	if not _ok:
 		return
 	if _mi == null or cam == null:
 		return
 	if not is_instance_valid(_mi):
+		return
+	if not is_inside_tree():
 		return
 	_acc += delta
 	var cp: Vector3 = cam.global_position
@@ -231,11 +268,9 @@ static func tick(cam: Camera3D, delta: float) -> void:
 		if lat_dir.length() < 1e-5:
 			continue
 		lat_dir = lat_dir.normalized()
-
 		var nn: Vector3 = _en[i]
 		if nn.dot(to_cam) < 0.0:
 			nn = -nn
-
 		var za: float = maxf((A - cp).dot(cf), 0.15)
 		var zb: float = maxf((B - cp).dot(cf), 0.15)
 		var strong: bool = _es[i] != 0
@@ -245,7 +280,6 @@ static func tick(cam: Camera3D, delta: float) -> void:
 		var unit: float = wpx * k * 0.5 / focal
 		var ha: float = clampf(unit * za, 0.0002, 0.08)
 		var hb: float = clampf(unit * zb, 0.0002, 0.08)
-
 		var ca: Vector3 = A + nn * (LIFT + ha * 0.85)
 		var cb: Vector3 = B + nn * (LIFT + hb * 0.85)
 		var la: Vector3 = lat_dir * ha
@@ -255,7 +289,6 @@ static func tick(cam: Camera3D, delta: float) -> void:
 		_lp[b + 1] = ca + la
 		_lp[b + 2] = cb + lb
 		_lp[b + 3] = cb - lb
-
 		var zm: float = (za + zb) * 0.5
 		var fade: float = 1.0 - cue * 0.8 * clampf(zm / span, 0.0, 1.0)
 		var alpha: float = fade
@@ -271,7 +304,7 @@ static func tick(cam: Camera3D, delta: float) -> void:
 	for si in _mi.mesh.get_surface_count():
 		_mi.set_surface_override_material(si, null)
 
-static func from_json(path: String) -> Dictionary:
+func load_mesh(path: String) -> Dictionary:
 	var res: Dictionary = {"ok": false, "why": "", "node": null,
 		"faces": PackedVector3Array(), "spawn": Vector3.ZERO, "info": ""}
 	var j: Dictionary = _read(path)
@@ -290,12 +323,14 @@ static func from_json(path: String) -> Dictionary:
 	_eb = PackedVector3Array()
 	_en = PackedVector3Array()
 	_es = PackedByteArray()
+	_groups = j.get("groups", [])
+	_ports = []
+	_cells_w = PackedVector3Array()
 
 	var ld: Vector3 = Vector3(-0.42, 0.78, -0.46).normalized()
 	var tiles: Array[Vector3] = []
 	var mn: Vector3 = Vector3(1e18, 1e18, 1e18)
 	var mx: Vector3 = Vector3(-1e18, -1e18, -1e18)
-
 	for p in parts:
 		var pd: Dictionary = p
 		var raw0: Array = pd.get("V", [])
@@ -500,6 +535,37 @@ static func from_json(path: String) -> Dictionary:
 	_mat_l = _mk_mat(true)
 	_colors()
 
+	var nav: Array = j.get("nav", [])
+	for gi in _groups.size():
+		var gd: Dictionary = _groups[gi]
+		var xf := Transform3D(Basis(Vector3.UP, float(gd.get("rot", 0.0))), _v3(gd.get("off", [0, 0, 0])))
+		if gi >= nav.size():
+			continue
+		var nd: Dictionary = nav[gi]
+		var cells: Array = nd.get("cells", [])
+		for cv in cells:
+			if typeof(cv) != TYPE_ARRAY:
+				continue
+			var ca: Array = cv
+			if ca.size() < 2:
+				continue
+			_cells_w.append(xf * Vector3(float(ca[0]) * CELL, 0.0, float(ca[1]) * CELL))
+		var ports: Array = nd.get("ports", [])
+		for pv in ports:
+			if typeof(pv) != TYPE_DICTIONARY:
+				continue
+			var pd2: Dictionary = pv
+			_ports.append({
+				"gi": gi,
+				"d": String(pd2.get("d", "")),
+				"center": xf * _v3(pd2.get("center", [0, 0, 0])),
+				"n": (xf.basis * _v3(pd2.get("n", [0, 0, 1]))).normalized(),
+				"u": (xf.basis * _v3(pd2.get("U", [1, 0, 0]))).normalized(),
+				"v": (xf.basis * _v3(pd2.get("V", [0, 1, 0]))).normalized(),
+				"bw": float(pd2.get("bw", 0.6)),
+				"bh": float(pd2.get("bh", 0.9)),
+				"kind": int(pd2.get("kind", 0))})
+
 	_spawn = Vector3((mn.x + mx.x) * 0.5, 0.0, (mn.z + mx.z) * 0.5)
 	if not tiles.is_empty():
 		var best: Vector3 = tiles[0]
@@ -511,22 +577,21 @@ static func from_json(path: String) -> Dictionary:
 				best = t
 		_spawn = Vector3(best.x, best.y, best.z)
 
-	_info = "%s · частей %d · граней %d · рёбер %d (контур %d / деталь %d)" % [VER, parts.size(), nf, ne, ns, ne - ns]
+	_info = "%s · частей %d · граней %d · рёбер %d (контур %d / деталь %d) · портов %d · клеток %d" % [
+		VER, parts.size(), nf, ne, ns, ne - ns, _ports.size(), _cells_w.size()]
 
-	var mi: MeshInstance3D = MeshInstance3D.new()
-	mi.name = "RoomMesh"
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var root: Node3D = Node3D.new()
-	root.name = "Room"
-	root.add_child(mi)
-	_mi = mi
+	name = "Room"
+	_mi = MeshInstance3D.new()
+	_mi.name = "RoomMesh"
+	_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_mi)
 	_ok = true
 	_force = true
 	_upd = 0
-	mi.mesh = _mesh()
+	_mi.mesh = _mesh()
 
 	res["ok"] = true
-	res["node"] = root
+	res["node"] = self
 	res["faces"] = _hp
 	res["spawn"] = _spawn
 	res["info"] = _info

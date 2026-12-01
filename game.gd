@@ -20,10 +20,11 @@ var _spawn := Vector3.ZERO
 var _room: Node3D
 var _hud: Label
 var _mode: Label
+var _fps: Label
+var _fps_t := 0.0
 var _font: FontVariation
 var _last_mode := true
 var _warned := false
-
 
 func _ready() -> void:
 	name = "Game"
@@ -129,11 +130,21 @@ func _ready() -> void:
 	_mode.add_theme_constant_override("shadow_offset_y", 1)
 	layer.add_child(_mode)
 
+	_fps = Label.new()
+	_fps.position = Vector2(16, 98)
+	_fps.add_theme_font_override("font", _font)
+	_fps.add_theme_font_size_override("font_size", 12)
+	_fps.add_theme_color_override("font_color", Color(0.62, 0.98, 0.72, 0.9))
+	_fps.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	_fps.add_theme_constant_override("shadow_offset_x", 1)
+	_fps.add_theme_constant_override("shadow_offset_y", 1)
+	_fps.text = "FPS —"
+	layer.add_child(_fps)
+
 	Verf.set_console(true)
 	_last_mode = true
 	_paint_mode()
 	Verf.push_all()
-
 
 func _paint_mode() -> void:
 	if _mode == null:
@@ -144,7 +155,6 @@ func _paint_mode() -> void:
 	else:
 		_mode.text = "▶ ИГРА · мышь захвачена · TAB → пульт"
 		_mode.add_theme_color_override("font_color", Color(0.62, 0.98, 0.72))
-
 
 func _make_collision(faces: PackedVector3Array) -> int:
 	if faces.size() < 9:
@@ -157,7 +167,6 @@ func _make_collision(faces: PackedVector3Array) -> int:
 	add_child(body)
 	body.add_child(cs)
 	return faces.size() / 3
-
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -180,7 +189,6 @@ func _input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			cam_dist = clampf(cam_dist * 1.1, 1.2, 12.0)
 
-
 func _physics_process(_delta: float) -> void:
 	if tripod == null:
 		return
@@ -200,13 +208,16 @@ func _physics_process(_delta: float) -> void:
 	var hit := space.intersect_ray(q)
 	cam_len = cam_dist if hit.is_empty() else maxf(0.6, _focus.distance_to(hit["position"]) - 0.2)
 
-
 func _process(delta: float) -> void:
 	if tripod == null or cam == null:
 		return
 	if Verf.console_mode != _last_mode:
 		_last_mode = Verf.console_mode
 		_paint_mode()
+	_fps_t += delta
+	if _fps_t >= 0.25:
+		_fps_t = 0.0
+		_fps.text = "FPS %d" % Engine.get_frames_per_second()
 	cam_yaw = lerp_angle(cam_yaw, tripod.yaw + PI + cam_off, minf(1.0, delta * 6.0))
 	cam_off = lerpf(cam_off, 0.0, minf(1.0, delta * 0.7))
 	var dir := Vector3(sin(cam_yaw) * cos(cam_pitch), sin(cam_pitch), cos(cam_yaw) * cos(cam_pitch))
