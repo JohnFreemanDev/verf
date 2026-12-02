@@ -7,9 +7,11 @@ const DETAIL_K: float = 0.63
 const CELL: float = 0.6
 const TICK: float = 0.10
 const WELD_MM: float = 1000.0
-const VER: String = "room v14"
+const FOG_REF: float = 18.0
+const VER: String = "room v15"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 const HULL_SHADER: Shader = preload("res://verf/hull.gdshader")
+const GLOW_SHADER: Shader = preload("res://verf/glow.gdshader")
 
 var _mi: MeshInstance3D = null
 var _ml: MeshInstance3D = null
@@ -43,7 +45,7 @@ var _lc: PackedColorArray = PackedColorArray()
 var _li: PackedInt32Array = PackedInt32Array()
 
 var _mat_h: ShaderMaterial = null
-var _mat_f: StandardMaterial3D = null
+var _mat_f: ShaderMaterial = null
 var _mat_l: StandardMaterial3D = null
 var _mat_gpu: ShaderMaterial = null
 
@@ -182,13 +184,10 @@ func _newell(vs: Array, V: Array) -> Vector3:
 	return n.normalized()
 
 func _colors() -> void:
-	var neon: float = clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0)
-	var facek: float = clampf(float(Verf.P.get("face", 0.55)), 0.0, 2.0)
 	for i in _ht.size():
 		_hc[i] = Color(1.0, 1.0, 1.0, clampf(_ht[i], 0.0, 0.96))
-	var fc: Color = _scaled(Verf.CORE.lerp(Verf.HOT, 0.5), neon * facek)
 	for i in _fp.size():
-		_fc[i] = fc
+		_fc[i] = Color(1.0, 1.0, 1.0, 1.0)
 
 func _focal_now(ss: float) -> float:
 	var vh: float = maxf(Verf.view_size.y * ss, 1.0)
@@ -202,6 +201,21 @@ func _push_hull() -> void:
 	_mat_h.set_shader_parameter("glow_col", _raw(Verf.GLOW))
 	_mat_h.set_shader_parameter("glow_amount", clampf(float(Verf.P.get("glow", 0.68)), 0.0, 2.0))
 	_mat_h.set_shader_parameter("shell", clampf(float(Verf.P.get("shell", 0.8)), 0.05, 1.0))
+	_mat_h.set_shader_parameter("cue", clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0))
+	_mat_h.set_shader_parameter("fog_span", FOG_REF)
+
+func _push_glow() -> void:
+	if _mat_f == null:
+		return
+	var face: float = clampf(float(Verf.P.get("face", 0.55)), 0.0, 2.0)
+	var neon: float = clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0)
+	_mat_f.set_shader_parameter("core_col", _raw(Verf.CORE))
+	_mat_f.set_shader_parameter("hot_col", _raw(Verf.HOT))
+	_mat_f.set_shader_parameter("glow_col", _raw(Verf.GLOW))
+	_mat_f.set_shader_parameter("strength", face * neon / 1.15)
+	_mat_f.set_shader_parameter("glow_amount", clampf(float(Verf.P.get("glow", 0.68)), 0.0, 2.0))
+	_mat_f.set_shader_parameter("cue", clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0))
+	_mat_f.set_shader_parameter("fog_span", FOG_REF)
 
 func _push_gpu() -> void:
 	if _mat_gpu == null:
@@ -338,6 +352,7 @@ func rebuild() -> void:
 		return
 	_colors()
 	_push_hull()
+	_push_glow()
 	_force = true
 	_mi.mesh = _mesh_static()
 	_clear_overrides(_mi)
@@ -703,12 +718,14 @@ func load_mesh(path: String) -> Dictionary:
 	_fc.resize(_fp.size())
 	_mat_h = ShaderMaterial.new()
 	_mat_h.shader = HULL_SHADER
-	_mat_f = _mk_mat(true)
+	_mat_f = ShaderMaterial.new()
+	_mat_f.shader = GLOW_SHADER
 	_mat_l = _mk_mat(true)
 	_mat_gpu = ShaderMaterial.new()
 	_mat_gpu.shader = LINE_SHADER
 	_colors()
 	_push_hull()
+	_push_glow()
 	_push_gpu()
 
 	var nav: Array = j.get("nav", [])
