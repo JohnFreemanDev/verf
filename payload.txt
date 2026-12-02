@@ -1,496 +1,180 @@
-=== FILE: res://verf/verf.gd
-class_name Verf
-extends RefCounted
+=== FILE: res://main.gd
+extends Node
 
-const PALETTES := {
-	"carmin": {"n": "КАРМИН", "core": Color(1.0, 0.188, 0.275), "hot": Color(1.0, 0.886, 0.902), "glow": Color(1.0, 0.0, 0.2), "bg": Color(0.027, 0.008, 0.035)},
-	"ion": {"n": "ИОН", "core": Color(0.247, 0.851, 1.0), "hot": Color(0.918, 0.988, 1.0), "glow": Color(0.0, 0.659, 1.0), "bg": Color(0.008, 0.027, 0.051)},
-	"phos": {"n": "ФОСФОР", "core": Color(0.286, 1.0, 0.608), "hot": Color(0.918, 1.0, 0.953), "glow": Color(0.0, 1.0, 0.482), "bg": Color(0.008, 0.039, 0.020)},
-	"amber": {"n": "ЯНТАРЬ", "core": Color(1.0, 0.706, 0.227), "hot": Color(1.0, 0.953, 0.867), "glow": Color(1.0, 0.584, 0.0), "bg": Color(0.039, 0.024, 0.008)},
-	"magenta": {"n": "МАГЕНТА", "core": Color(1.0, 0.302, 0.941), "hot": Color(1.0, 0.914, 0.988), "glow": Color(1.0, 0.0, 0.831), "bg": Color(0.039, 0.008, 0.063)},
-	"blue": {"n": "ЧЕРТЁЖ", "core": Color(0.843, 0.914, 1.0), "hot": Color(1.0, 1.0, 1.0), "glow": Color(0.435, 0.659, 1.0), "bg": Color(0.016, 0.031, 0.063)}
-}
-const PAL_ORDER := ["carmin", "ion", "phos", "amber", "magenta", "blue"]
+const GameScript := preload("res://game.gd")
 
-const DEFAULTS := {
-	"shell": 0.80, "width": 1.00, "inner": 0.59, "neon": 1.15,
-	"face": 0.55, "cue": 0.52, "fog": 17.0,
-	"bloom": 0.0, "thresh": 0.60, "scan": 0.30, "vig": 0.55,
-	"ss": 2.0
-}
+enum St { MENU, PLAY, PAUSE }
 
-static var pal := "carmin"
-static var CORE := Color(1.0, 0.188, 0.275)
-static var HOT := Color(1.0, 0.886, 0.902)
-static var GLOW := Color(1.0, 0.0, 0.2)
-static var BG := Color(0.027, 0.008, 0.035)
-static var P := DEFAULTS.duplicate()
-
-static var LD := Vector3(-0.42, 0.78, -0.46).normalized()
-static var env: Environment = null
-static var console_mode := true
-static var view_size := Vector2(1280, 720)
-static var dress_root: Node3D = null
-
-static var neon_mats: Array[StandardMaterial3D] = []
-static var flat_mats: Array[StandardMaterial3D] = []
-
-static var _dress_hull: StandardMaterial3D = null
-static var _dress_line: StandardMaterial3D = null
-
-static func reset_runtime() -> void:
-	env = null
-	dress_root = null
-	neon_mats.clear()
-	flat_mats.clear()
-	_dress_hull = null
-	_dress_line = null
-
-static func ch(x: float) -> float:
-	if x <= 0.04045:
-		return x / 12.92
-	return pow((x + 0.055) / 1.055, 2.4)
-
-static func s2l(c: Color) -> Color:
-	return Color(ch(c.r), ch(c.g), ch(c.b), c.a)
-
-static func scaled(c: Color, k: float) -> Color:
-	var l := s2l(c)
-	return Color(l.r * k, l.g * k, l.b * k, 1.0)
-
-static func set_console(on: bool) -> void:
-	console_mode = on
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if on else Input.MOUSE_MODE_CAPTURED
-
-static func load_json(path: String) -> Dictionary:
-	if not FileAccess.file_exists(path):
-		return {}
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		return {}
-	var txt := f.get_as_text()
-	f.close()
-	var j: Variant = JSON.parse_string(txt)
-	if typeof(j) != TYPE_DICTIONARY:
-		return {}
-	return j as Dictionary
-
-static func v3(a: Variant) -> Vector3:
-	if typeof(a) != TYPE_ARRAY:
-		return Vector3.ZERO
-	var arr: Array = a
-	if arr.size() < 3:
-		return Vector3.ZERO
-	return Vector3(float(arr[0]), float(arr[1]), float(arr[2]))
-
-static func plain(additive: bool) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.vertex_color_use_as_albedo = true
-	m.albedo_color = Color(1, 1, 1, 1)
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	m.disable_ambient_light = true
-	m.metallic = 0.0
-	m.roughness = 1.0
-	if additive:
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		m.set("disable_fog", true)
-	else:
-		m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
-	return m
-
-static func neon_mat(strength: float = -1.0) -> StandardMaterial3D:
-	var m := plain(true)
-	m.set_meta("auto", strength < 0.0)
-	m.set_meta("k", maxf(0.0, strength))
-	neon_mats.append(m)
-	_push_neon(m)
-	return m
-
-static func flat_mat(c: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_color = s2l(c)
-	m.disable_ambient_light = true
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	flat_mats.append(m)
-	return m
-
-static func _push_neon(m: StandardMaterial3D) -> void:
-	var k: float = float(P["neon"])
-	if not bool(m.get_meta("auto", false)):
-		k = float(m.get_meta("k", 1.0))
-	m.albedo_color = scaled(CORE.lerp(HOT, 0.35), k)
-
-static func push_all() -> void:
-	for m in neon_mats:
-		if m != null and is_instance_valid(m):
-			_push_neon(m)
-	for m in flat_mats:
-		if m != null and is_instance_valid(m):
-			m.albedo_color = s2l(CORE.lerp(HOT, 0.5))
-	if env == null or not is_instance_valid(env):
-		return
-	env.background_color = BG
-	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-	env.tonemap_white = 1.0
-	env.glow_enabled = float(P["bloom"]) > 0.001
-	env.glow_intensity = float(P["bloom"])
-	env.glow_bloom = 0.0
-	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
-	env.glow_hdr_threshold = float(P["thresh"])
-	env.glow_hdr_scale = 1.0
-	env.fog_enabled = false
-
-static func set_viewport(sz: Vector2) -> void:
-	if sz.x > 2.0 and sz.y > 2.0:
-		view_size = sz
-
-static func set_palette(key: String) -> void:
-	if not PALETTES.has(key):
-		return
-	pal = key
-	var d: Dictionary = PALETTES[key]
-	CORE = d["core"]
-	HOT = d["hot"]
-	GLOW = d["glow"]
-	BG = d["bg"]
-	push_all()
-
-static func reset_params() -> void:
-	P = DEFAULTS.duplicate()
-	push_all()
-
-static func all_meshes(root: Node) -> Array[MeshInstance3D]:
-	var out: Array[MeshInstance3D] = []
-	if root == null or not is_instance_valid(root):
-		return out
-	_collect(root, out)
-	return out
-
-static func _collect(n: Node, out: Array[MeshInstance3D]) -> void:
-	if n == null or not is_instance_valid(n):
-		return
-	if n is MeshInstance3D:
-		out.append(n as MeshInstance3D)
-	for c in n.get_children():
-		_collect(c, out)
-
-static func surface_faces(mesh: Mesh, si: int) -> PackedVector3Array:
-	if mesh.surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
-		return PackedVector3Array()
-	var st := SurfaceTool.new()
-	st.create_from(mesh, si)
-	var tmp := ArrayMesh.new()
-	st.commit(tmp)
-	if tmp.get_surface_count() == 0:
-		return PackedVector3Array()
-	return tmp.get_faces()
-
-static func dress(root: Node3D) -> Dictionary:
-	var info := {"meshes": 0, "hull": 0, "neon": 0, "skip": 0}
-	if root == null or not is_instance_valid(root):
-		dress_root = null
-		return info
-	dress_root = root
-	if _dress_hull == null or not is_instance_valid(_dress_hull):
-		_dress_hull = plain(false)
-	if _dress_line == null or not is_instance_valid(_dress_line):
-		_dress_line = plain(true)
-	var shell := float(P["shell"])
-	var linec := scaled(CORE.lerp(HOT, 0.35), float(P["neon"]))
-	for mi in all_meshes(root):
-		if mi.has_meta("bulb"):
-			continue
-		var src: Mesh = mi.mesh
-		if mi.has_meta("src_mesh"):
-			src = mi.get_meta("src_mesh") as Mesh
-		elif src != null:
-			mi.set_meta("src_mesh", src)
-		if src == null:
-			continue
-		info["meshes"] = int(info["meshes"]) + 1
-		var out := ArrayMesh.new()
-		for si in src.get_surface_count():
-			var prim: int = src.surface_get_primitive_type(si)
-			var sarr: Array = src.surface_get_arrays(si)
-			var had_normal: bool = sarr[Mesh.ARRAY_NORMAL] != null
-			if prim == Mesh.PRIMITIVE_TRIANGLES and not had_normal:
-				info["skip"] = int(info["skip"]) + 1
-				continue
-			var st := SurfaceTool.new()
-			st.create_from(src, si)
-			var tmp := ArrayMesh.new()
-			st.commit(tmp)
-			if tmp.get_surface_count() == 0:
-				continue
-			var arr: Array = tmp.surface_get_arrays(0)
-			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-			var cols := PackedColorArray()
-			cols.resize(vs.size())
-			var is_hull: bool = had_normal and prim == Mesh.PRIMITIVE_TRIANGLES
-			if is_hull:
-				var na: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
-				for i in vs.size():
-					var lam := clampf(na[i].normalized().dot(LD) * 0.5 + 0.5, 0.0, 1.0)
-					var tone := clampf((0.30 + 0.42 * lam) * (0.45 + 0.55 * shell), 0.0, 0.96)
-					cols[i] = s2l(BG.lerp(CORE, tone))
-				info["hull"] = int(info["hull"]) + 1
-			else:
-				for i in vs.size():
-					cols[i] = Color(linec.r, linec.g, linec.b, 0.5)
-				info["neon"] = int(info["neon"]) + 1
-			arr[Mesh.ARRAY_COLOR] = cols
-			var base: int = out.get_surface_count()
-			out.add_surface_from_arrays(tmp.surface_get_primitive_type(0), arr)
-			out.surface_set_material(base, _dress_hull if is_hull else _dress_line)
-		mi.mesh = out
-		for si in out.get_surface_count():
-			mi.set_surface_override_material(si, null)
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	return info
-=== FILE: res://game.gd
-extends Node3D
-
-const ROOM_JSON := "res://data/room.mesh.json"
-const RIG_JSON := "res://data/tripod.rig.json"
-const RIG_GLTF := "res://data/tripod.gltf"
-const DRIVE_KEYS := [KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_SPACE, KEY_F]
-
-var boot_error := ""
-var tripod: Tripod
-var casings: Casings
-var look: Look
-var cam: Camera3D
-var cam_yaw := 0.0
-var cam_pitch := 0.5
-var cam_dist := 3.4
-var cam_off := 0.0
-var cam_len := 3.4
-var _focus := Vector3.ZERO
-var _spawn := Vector3.ZERO
-var _room: Node3D
-var _hud: Label
-var _mode: Label
-var _fps: Label
-var _fps_t := 0.0
-var _font: FontVariation
-var _last_mode := true
-var _warned := false
+var state: int = St.MENU
+var game: Node3D = null
+var layer: CanvasLayer
+var menu: Control
+var pause: Control
+var err: Label
+var busy: Label
+var font: SystemFont
 
 func _ready() -> void:
-	name = "Game"
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	font = SystemFont.new()
+	font.font_names = PackedStringArray(["Cascadia Mono", "JetBrains Mono", "Consolas", "DejaVu Sans Mono", "monospace"])
+	layer = CanvasLayer.new()
+	layer.layer = 10
+	add_child(layer)
+	menu = _screen("ВЕРФЬ", "комната из генератора отсеков · тренога из генератора пехоты", [
+		["ИГРА", Callable(self, "start_game")],
+		["ВЫХОД", Callable(self, "quit_game")]])
+	layer.add_child(menu)
+	err = Label.new()
+	err.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	err.custom_minimum_size = Vector2(440, 0)
+	err.add_theme_font_override("font", font)
+	err.add_theme_font_size_override("font_size", 14)
+	err.add_theme_color_override("font_color", Color(1.0, 0.45, 0.5))
+	err.visible = false
+	(menu.get_meta("box") as VBoxContainer).add_child(err)
+	busy = Label.new()
+	busy.text = "СБОРКА ОТСЕКА…"
+	busy.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	busy.add_theme_font_override("font", font)
+	busy.add_theme_font_size_override("font_size", 16)
+	busy.add_theme_color_override("font_color", Verf.HOT)
+	busy.visible = false
+	(menu.get_meta("box") as VBoxContainer).add_child(busy)
+	pause = _screen("ПАУЗА", "тренога ждёт", [
+		["В ГЛАВНОЕ МЕНЮ", Callable(self, "to_menu")],
+		["ВЫХОД", Callable(self, "quit_game")]])
+	pause.visible = false
+	layer.add_child(pause)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func _screen(title_text: String, sub: String, items: Array) -> Control:
+	var root := Control.new()
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	var bg := ColorRect.new()
+	bg.color = Color(0.02, 0.01, 0.035, 0.94)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(bg)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(center)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	box.custom_minimum_size = Vector2(440, 0)
+	center.add_child(box)
+	root.set_meta("box", box)
+	var t := Label.new()
+	t.text = title_text
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t.add_theme_font_override("font", font)
+	t.add_theme_font_size_override("font_size", 36)
+	t.add_theme_color_override("font_color", Verf.HOT)
+	box.add_child(t)
+	var s := Label.new()
+	s.text = sub
+	s.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	s.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	s.add_theme_font_override("font", font)
+	s.add_theme_font_size_override("font_size", 13)
+	s.add_theme_color_override("font_color", Color(0.62, 0.66, 0.75))
+	box.add_child(s)
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, 10)
+	box.add_child(gap)
+	for it in items:
+		var b := Button.new()
+		b.text = String(it[0])
+		b.custom_minimum_size = Vector2(0, 56)
+		b.add_theme_font_override("font", font)
+		b.add_theme_font_size_override("font_size", 19)
+		b.add_theme_color_override("font_color", Verf.HOT)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.06, 0.03, 0.07, 0.96)
+		sb.border_color = Verf.CORE
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(10)
+		sb.content_margin_left = 18.0
+		sb.content_margin_right = 18.0
+		b.add_theme_stylebox_override("normal", sb)
+		var hot := sb.duplicate() as StyleBoxFlat
+		hot.bg_color = Color(0.17, 0.04, 0.10, 0.98)
+		hot.border_color = Verf.HOT
+		b.add_theme_stylebox_override("hover", hot)
+		b.add_theme_stylebox_override("pressed", hot)
+		b.add_theme_stylebox_override("focus", hot)
+		b.pressed.connect(it[1])
+		box.add_child(b)
+	return root
+
+func _drop_game() -> void:
+	if game == null:
+		return
+	if is_instance_valid(game):
+		if game.get_parent() == self:
+			remove_child(game)
+		game.queue_free()
+	game = null
 	Verf.reset_runtime()
 	VerfRoom.current = null
 	TripodLines.clear()
 
-	var vp := get_viewport()
-	vp.msaa_3d = Viewport.MSAA_DISABLED
-	vp.msaa_2d = Viewport.MSAA_DISABLED
-	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
-	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-	vp.scaling_3d_scale = 2.0
-	if not FileAccess.file_exists(ROOM_JSON):
-		boot_error = "Нет " + ROOM_JSON + "\nВыгрузи отсек кнопкой МЕШ .JSON и положи файл сюда."
+func start_game() -> void:
+	if state == St.PLAY:
 		return
-	if not ResourceLoader.exists(RIG_GLTF):
-		boot_error = "Нет " + RIG_GLTF + "\nНажми РИГ ДЛЯ GODOT в генераторе пехоты."
+	_drop_game()
+	err.visible = false
+	busy.visible = true
+	busy.text = "СБОРКА ОТСЕКА…"
+	var t0 := Time.get_ticks_msec()
+	var g := GameScript.new()
+	g.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(g)
+	var ms := Time.get_ticks_msec() - t0
+	print("[ВЕРФЬ] сборка сцены: ", ms, " мс")
+	busy.visible = false
+	if g.boot_error != "":
+		err.text = g.boot_error
+		err.visible = true
+		if g.get_parent() == self:
+			remove_child(g)
+		g.queue_free()
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		return
-	var meta := Verf.load_json(RIG_JSON)
-	if meta.is_empty():
-		boot_error = "Нет или не читается " + RIG_JSON
-		return
+	game = g
+	menu.visible = false
+	pause.visible = false
+	get_tree().paused = false
+	state = St.PLAY
 
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
-	env.set("glow_levels/1", 0.0)
-	env.set("glow_levels/2", 1.0)
-	env.set("glow_levels/3", 0.7)
-	env.set("glow_levels/4", 0.35)
-	env.set("glow_levels/5", 0.15)
-	env.set("glow_levels/6", 0.0)
-	env.set("glow_levels/7", 0.0)
-	Verf.env = env
-	var we := WorldEnvironment.new()
-	we.environment = env
-	add_child(we)
+func to_menu() -> void:
+	get_tree().paused = false
+	_drop_game()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	pause.visible = false
+	menu.visible = true
+	busy.visible = false
+	state = St.MENU
 
-	var r := VerfRoom.from_json(ROOM_JSON)
-	if not bool(r["ok"]):
-		boot_error = "Комната не собралась: " + String(r["why"])
-		return
-	_room = r["node"] as Node3D
-	add_child(_room)
-	_spawn = r["spawn"]
-	var faces: PackedVector3Array = r["faces"]
-	var tris := _make_collision(faces)
-	print("[ВЕРФЬ] ", String(r["info"]), " · коллизия ", tris)
-
-	casings = Casings.new()
-	add_child(casings)
-
-	tripod = Tripod.new()
-	add_child(tripod)
-	var rroot := (load(RIG_GLTF) as PackedScene).instantiate() as Node3D
-	Verf.dress(rroot)
-	var err := tripod.setup(rroot, meta)
-	if err != "":
-		boot_error = "Риг не встал: " + err
-		tripod.queue_free()
-		tripod = null
-		return
-	tripod.casings = casings
-	tripod.global_position = _spawn + Vector3(0, 0.03, 0)
-	_focus = tripod.global_position + Vector3(0, tripod.h * 0.55, 0)
-
-	cam = Camera3D.new()
-	cam.fov = 70.0
-	cam.near = 0.1
-	cam.far = 200.0
-	add_child(cam)
-	cam.current = true
-	cam_yaw = tripod.yaw + PI
-
-	look = Look.new()
-	add_child(look)
-
-	var mono := SystemFont.new()
-	mono.font_names = PackedStringArray(["Cascadia Mono", "JetBrains Mono", "Consolas", "DejaVu Sans Mono", "monospace"])
-	_font = FontVariation.new()
-	_font.base_font = mono
-	_font.spacing_glyph = 1
-
-	var layer := CanvasLayer.new()
-	layer.layer = 6
-	add_child(layer)
-	_hud = Label.new()
-	_hud.position = Vector2(16, 12)
-	_hud.add_theme_font_override("font", _font)
-	_hud.add_theme_font_size_override("font_size", 13)
-	_hud.add_theme_color_override("font_color", Color(1, 0.886, 0.902, 0.88))
-	_hud.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
-	_hud.add_theme_constant_override("shadow_offset_x", 1)
-	_hud.add_theme_constant_override("shadow_offset_y", 1)
-	_hud.text = String(meta.get("name", "—")) + " · " + String(meta.get("arch", "")) + " · семя " + String(meta.get("seed", "")) \
-		+ "\nW/S — ход · A/D — поворот · SHIFT — бегом · SPACE — прыжок · ЛКМ/F — огонь" \
-		+ "\nESC — меню · колесо — дистанция · TAB — мышь ↔ игра"
-	layer.add_child(_hud)
-
-	_mode = Label.new()
-	_mode.position = Vector2(16, 74)
-	_mode.add_theme_font_override("font", _font)
-	_mode.add_theme_font_size_override("font_size", 15)
-	_mode.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
-	_mode.add_theme_constant_override("shadow_offset_x", 1)
-	_mode.add_theme_constant_override("shadow_offset_y", 1)
-	layer.add_child(_mode)
-
-	_fps = Label.new()
-	_fps.position = Vector2(16, 98)
-	_fps.add_theme_font_override("font", _font)
-	_fps.add_theme_font_size_override("font_size", 12)
-	_fps.add_theme_color_override("font_color", Color(0.62, 0.98, 0.72, 0.9))
-	_fps.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
-	_fps.add_theme_constant_override("shadow_offset_x", 1)
-	_fps.add_theme_constant_override("shadow_offset_y", 1)
-	_fps.text = "FPS —"
-	layer.add_child(_fps)
-
-	Verf.set_console(true)
-	_last_mode = true
-	_paint_mode()
-	Verf.push_all()
-
-func _paint_mode() -> void:
-	if _mode == null:
-		return
-	if Verf.console_mode:
-		_mode.text = "⚙ ПУЛЬТ · мышь свободна · TAB или WASD → игра"
-		_mode.add_theme_color_override("font_color", Verf.CORE)
-	else:
-		_mode.text = "▶ ИГРА · мышь захвачена · TAB → пульт"
-		_mode.add_theme_color_override("font_color", Color(0.62, 0.98, 0.72))
-
-func _make_collision(faces: PackedVector3Array) -> int:
-	if faces.size() < 9:
-		return 0
-	var shape := ConcavePolygonShape3D.new()
-	shape.set_faces(faces)
-	var cs := CollisionShape3D.new()
-	cs.shape = shape
-	var body := StaticBody3D.new()
-	add_child(body)
-	body.add_child(cs)
-	return faces.size() / 3
+func quit_game() -> void:
+	get_tree().quit()
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == KEY_TAB:
-			Verf.set_console(not Verf.console_mode)
-			_paint_mode()
-			get_viewport().set_input_as_handled()
-			return
-		if Verf.console_mode and DRIVE_KEYS.has(event.physical_keycode):
-			Verf.set_console(false)
-			_paint_mode()
-	if Verf.console_mode:
+	if not (event is InputEventKey):
 		return
-	if event is InputEventMouseMotion:
-		cam_off -= event.relative.x * 0.0032
-		cam_pitch = clampf(cam_pitch + event.relative.y * 0.0028, -0.12, 1.30)
-	elif event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			cam_dist = clampf(cam_dist * 0.9, 1.2, 12.0)
-		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			cam_dist = clampf(cam_dist * 1.1, 1.2, 12.0)
-
-func _physics_process(_delta: float) -> void:
-	if tripod == null or not is_instance_valid(tripod):
+	if not event.pressed or event.echo:
 		return
-	if tripod.global_position.y < _spawn.y - 8.0:
-		tripod.global_position = _spawn + Vector3(0, 0.1, 0)
-		tripod.velocity = Vector3.ZERO
-		tripod.vy = 0.0
-		tripod.speed = 0.0
-		if not _warned:
-			_warned = true
-			push_warning("[ВЕРФЬ] трипод провалился — возвращён на спавн")
-	_focus = tripod.global_position + Vector3(0, tripod.h * 0.55, 0)
-	var dir := Vector3(sin(cam_yaw) * cos(cam_pitch), sin(cam_pitch), cos(cam_yaw) * cos(cam_pitch))
-	var w := get_world_3d()
-	if w == null:
+	if event.physical_keycode != KEY_ESCAPE:
 		return
-	var space := w.direct_space_state
-	if space == null:
-		return
-	var q := PhysicsRayQueryParameters3D.create(_focus, _focus + dir * cam_dist)
-	q.exclude = [tripod.get_rid()]
-	var hit := space.intersect_ray(q)
-	cam_len = cam_dist if hit.is_empty() else maxf(0.6, _focus.distance_to(hit["position"]) - 0.2)
-
-func _process(delta: float) -> void:
-	if tripod == null or cam == null:
-		return
-	if not is_instance_valid(tripod) or not is_instance_valid(cam):
-		return
-	if Verf.console_mode != _last_mode:
-		_last_mode = Verf.console_mode
-		_paint_mode()
-	_fps_t += delta
-	if _fps_t >= 0.25:
-		_fps_t = 0.0
-		_fps.text = "FPS %d" % Engine.get_frames_per_second()
-	cam_yaw = lerp_angle(cam_yaw, tripod.yaw + PI + cam_off, minf(1.0, delta * 6.0))
-	cam_off = lerpf(cam_off, 0.0, minf(1.0, delta * 0.7))
-	var dir := Vector3(sin(cam_yaw) * cos(cam_pitch), sin(cam_pitch), cos(cam_yaw) * cos(cam_pitch))
-	var pos := _focus + dir * cam_len
-	if tripod.shake > 0.01:
-		pos += Vector3(randf() - 0.5, randf() - 0.5, randf() - 0.5) * tripod.shake * 0.05
-	cam.global_position = pos
-	cam.look_at(_focus, Vector3.UP)
-	if look:
-		cam.h_offset = look.frac * 0.5
+	if state == St.PLAY:
+		state = St.PAUSE
+		get_tree().paused = true
+		pause.visible = true
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		get_viewport().set_input_as_handled()
+	elif state == St.PAUSE:
+		state = St.PLAY
+		get_tree().paused = false
+		pause.visible = false
+		Verf.set_console(Verf.console_mode)
+		get_viewport().set_input_as_handled()

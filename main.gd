@@ -10,23 +10,20 @@ var layer: CanvasLayer
 var menu: Control
 var pause: Control
 var err: Label
+var busy: Label
 var font: SystemFont
-
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	font = SystemFont.new()
 	font.font_names = PackedStringArray(["Cascadia Mono", "JetBrains Mono", "Consolas", "DejaVu Sans Mono", "monospace"])
-
 	layer = CanvasLayer.new()
 	layer.layer = 10
 	add_child(layer)
-
 	menu = _screen("ВЕРФЬ", "комната из генератора отсеков · тренога из генератора пехоты", [
 		["ИГРА", Callable(self, "start_game")],
 		["ВЫХОД", Callable(self, "quit_game")]])
 	layer.add_child(menu)
-
 	err = Label.new()
 	err.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	err.custom_minimum_size = Vector2(440, 0)
@@ -35,36 +32,37 @@ func _ready() -> void:
 	err.add_theme_color_override("font_color", Color(1.0, 0.45, 0.5))
 	err.visible = false
 	(menu.get_meta("box") as VBoxContainer).add_child(err)
-
+	busy = Label.new()
+	busy.text = "СБОРКА ОТСЕКА…"
+	busy.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	busy.add_theme_font_override("font", font)
+	busy.add_theme_font_size_override("font_size", 16)
+	busy.add_theme_color_override("font_color", Verf.HOT)
+	busy.visible = false
+	(menu.get_meta("box") as VBoxContainer).add_child(busy)
 	pause = _screen("ПАУЗА", "тренога ждёт", [
 		["В ГЛАВНОЕ МЕНЮ", Callable(self, "to_menu")],
 		["ВЫХОД", Callable(self, "quit_game")]])
 	pause.visible = false
 	layer.add_child(pause)
-
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-
 
 func _screen(title_text: String, sub: String, items: Array) -> Control:
 	var root := Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_STOP
-
 	var bg := ColorRect.new()
 	bg.color = Color(0.02, 0.01, 0.035, 0.94)
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(bg)
-
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(center)
-
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 14)
 	box.custom_minimum_size = Vector2(440, 0)
 	center.add_child(box)
 	root.set_meta("box", box)
-
 	var t := Label.new()
 	t.text = title_text
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -72,7 +70,6 @@ func _screen(title_text: String, sub: String, items: Array) -> Control:
 	t.add_theme_font_size_override("font_size", 36)
 	t.add_theme_color_override("font_color", Verf.HOT)
 	box.add_child(t)
-
 	var s := Label.new()
 	s.text = sub
 	s.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -81,11 +78,9 @@ func _screen(title_text: String, sub: String, items: Array) -> Control:
 	s.add_theme_font_size_override("font_size", 13)
 	s.add_theme_color_override("font_color", Color(0.62, 0.66, 0.75))
 	box.add_child(s)
-
 	var gap := Control.new()
 	gap.custom_minimum_size = Vector2(0, 10)
 	box.add_child(gap)
-
 	for it in items:
 		var b := Button.new()
 		b.text = String(it[0])
@@ -111,43 +106,57 @@ func _screen(title_text: String, sub: String, items: Array) -> Control:
 		box.add_child(b)
 	return root
 
+func _drop_game() -> void:
+	if game == null:
+		return
+	if is_instance_valid(game):
+		if game.get_parent() == self:
+			remove_child(game)
+		game.queue_free()
+	game = null
+	Verf.reset_runtime()
+	VerfRoom.current = null
+	TripodLines.clear()
 
 func start_game() -> void:
-	if game != null:
-		game.queue_free()
-		game = null
+	if state == St.PLAY:
+		return
+	_drop_game()
+	err.visible = false
+	busy.visible = true
+	busy.text = "СБОРКА ОТСЕКА…"
+	var t0 := Time.get_ticks_msec()
 	var g := GameScript.new()
 	g.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(g)
+	var ms := Time.get_ticks_msec() - t0
+	print("[ВЕРФЬ] сборка сцены: ", ms, " мс")
+	busy.visible = false
 	if g.boot_error != "":
 		err.text = g.boot_error
 		err.visible = true
+		if g.get_parent() == self:
+			remove_child(g)
 		g.queue_free()
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		return
 	game = g
-	err.visible = false
 	menu.visible = false
 	pause.visible = false
 	get_tree().paused = false
 	state = St.PLAY
 
-
 func to_menu() -> void:
 	get_tree().paused = false
-	if game != null:
-		game.queue_free()
-		game = null
-	Verf.dress_root = null
+	_drop_game()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	pause.visible = false
 	menu.visible = true
+	busy.visible = false
 	state = St.MENU
-
 
 func quit_game() -> void:
 	get_tree().quit()
-
 
 func _input(event: InputEvent) -> void:
 	if not (event is InputEventKey):
