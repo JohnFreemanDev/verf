@@ -201,6 +201,7 @@ static func dress(root: Node3D) -> Dictionary:
 		_dress_line = plain(true)
 	var shell := float(P["shell"])
 	var linec := scaled(CORE.lerp(HOT, 0.35), float(P["neon"]))
+	var flatc := Color(linec.r, linec.g, linec.b, 0.5)
 	for mi in all_meshes(root):
 		if mi.has_meta("bulb"):
 			continue
@@ -215,36 +216,29 @@ static func dress(root: Node3D) -> Dictionary:
 		var out := ArrayMesh.new()
 		for si in src.get_surface_count():
 			var prim: int = src.surface_get_primitive_type(si)
-			var sarr: Array = src.surface_get_arrays(si)
-			var had_normal: bool = sarr[Mesh.ARRAY_NORMAL] != null
+			var arr: Array = src.surface_get_arrays(si)
+			var had_normal: bool = arr[Mesh.ARRAY_NORMAL] != null
 			if prim == Mesh.PRIMITIVE_TRIANGLES and not had_normal:
 				info["skip"] = int(info["skip"]) + 1
 				continue
-			var st := SurfaceTool.new()
-			st.create_from(src, si)
-			var tmp := ArrayMesh.new()
-			st.commit(tmp)
-			if tmp.get_surface_count() == 0:
-				continue
-			var arr: Array = tmp.surface_get_arrays(0)
 			var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var cnt: int = vs.size()
 			var cols := PackedColorArray()
-			cols.resize(vs.size())
+			cols.resize(cnt)
 			var is_hull: bool = had_normal and prim == Mesh.PRIMITIVE_TRIANGLES
 			if is_hull:
 				var na: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
-				for i in vs.size():
+				for i in cnt:
 					var lam := clampf(na[i].normalized().dot(LD) * 0.5 + 0.5, 0.0, 1.0)
 					var tone := clampf((0.30 + 0.42 * lam) * (0.45 + 0.55 * shell), 0.0, 0.96)
 					cols[i] = s2l(BG.lerp(CORE, tone))
 				info["hull"] = int(info["hull"]) + 1
 			else:
-				for i in vs.size():
-					cols[i] = Color(linec.r, linec.g, linec.b, 0.5)
+				cols.fill(flatc)
 				info["neon"] = int(info["neon"]) + 1
 			arr[Mesh.ARRAY_COLOR] = cols
 			var base: int = out.get_surface_count()
-			out.add_surface_from_arrays(tmp.surface_get_primitive_type(0), arr)
+			out.add_surface_from_arrays(prim, arr)
 			out.surface_set_material(base, _dress_hull if is_hull else _dress_line)
 		mi.mesh = out
 		for si in out.get_surface_count():

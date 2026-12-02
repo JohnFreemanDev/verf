@@ -8,7 +8,7 @@ const CELL: float = 0.6
 const TICK: float = 0.10
 const WELD_MM: float = 1000.0
 const FOG_REF: float = 18.0
-const VER: String = "room v21"
+const VER: String = "room v22"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 const HULL_SHADER: Shader = preload("res://verf/hull.gdshader")
 const GLOW_SHADER: Shader = preload("res://verf/glow.gdshader")
@@ -329,9 +329,13 @@ func _mesh_gpu() -> ArrayMesh:
 		var N: Vector3 = _en[i]
 		var dv: Vector3 = B - A
 		var dl: float = dv.length()
-		var d: Vector3 = Vector3.RIGHT
+		var dx: float = 1.0
+		var dy: float = 0.0
+		var dz: float = 0.0
 		if dl > 1e-7:
-			d = dv / dl
+			dx = dv.x / dl
+			dy = dv.y / dl
+			dz = dv.z / dl
 		var mag: float = 0.5
 		if _es[i] != 0:
 			mag = 1.0
@@ -340,13 +344,17 @@ func _mesh_gpu() -> ArrayMesh:
 		vp[b + 1] = A
 		vp[b + 2] = B
 		vp[b + 3] = B
+		vn[b] = N
+		vn[b + 1] = N
+		vn[b + 2] = N
+		vn[b + 3] = N
+		var o: int = b * 4
 		for k in 4:
-			vn[b + k] = N
-			var o: int = (b + k) * 4
-			vt[o] = d.x
-			vt[o + 1] = d.y
-			vt[o + 2] = d.z
+			vt[o] = dx
+			vt[o + 1] = dy
+			vt[o + 2] = dz
 			vt[o + 3] = 1.0
+			o += 4
 		vu[b] = Vector2(0.0, -mag)
 		vu[b + 1] = Vector2(0.0, mag)
 		vu[b + 2] = Vector2(1.0, mag)
@@ -551,7 +559,6 @@ func load_mesh(path: String) -> Dictionary:
 	if maxd < 0.001:
 		maxd = 10.0
 
-	var ld: Vector3 = Vector3(-0.42, 0.78, -0.46).normalized()
 	var tiles: Array[Vector3] = []
 	var mn: Vector3 = Vector3(1e18, 1e18, 1e18)
 	var mx: Vector3 = Vector3(-1e18, -1e18, -1e18)
@@ -566,9 +573,11 @@ func load_mesh(path: String) -> Dictionary:
 		var pd: Dictionary = p
 		var raw: Array = pd.get("V", [])
 		var V: Array[Vector3] = []
-		for a in raw:
-			var q: Vector3 = _v3(a)
-			V.append(q)
+		V.resize(raw.size())
+		for ai in raw.size():
+			var aa: Array = raw[ai]
+			var q := Vector3(float(aa[0]), float(aa[1]), float(aa[2]))
+			V[ai] = q
 			mn.x = minf(mn.x, q.x)
 			mn.y = minf(mn.y, q.y)
 			mn.z = minf(mn.z, q.z)
@@ -581,13 +590,16 @@ func load_mesh(path: String) -> Dictionary:
 		var E: Array = pd.get("E", [])
 		var FN: Array[Vector3] = []
 		var FC: Array[Vector3] = []
+		FN.resize(F.size())
+		FC.resize(F.size())
 
-		for f in F:
-			var fd: Dictionary = f
+		for fi in F.size():
+			var fd: Dictionary = F[fi]
 			var vs: Array = fd.get("v", [])
-			if vs.size() < 3:
-				FN.append(Vector3.UP)
-				FC.append(Vector3.ZERO)
+			var vn: int = vs.size()
+			if vn < 3:
+				FN[fi] = Vector3.UP
+				FC[fi] = Vector3.ZERO
 				continue
 			var n: Vector3 = Vector3.ZERO
 			if fd.has("n"):
@@ -596,41 +608,53 @@ func load_mesh(path: String) -> Dictionary:
 				n = _newell(vs, raw)
 			n = n.normalized()
 			var c: Vector3 = Vector3.ZERO
-			for i in vs:
-				c += V[int(i)]
-			c /= float(vs.size())
-			FN.append(n)
-			FC.append(c)
+			for i in vn:
+				c += V[int(vs[i])]
+			c /= float(vn)
+			FN[fi] = n
+			FC[fi] = c
 			nf += 1
+			var gt: int = int(fd.get("gate", 0))
 			var em: int = int(fd.get("em", 0))
 			var gl: int = int(fd.get("glass", 0))
-			var gt: int = int(fd.get("gate", 0))
-			var cls: int = 0
+			var p0: Vector3 = V[int(vs[0])]
 			if gt != 0:
-				cls = 3
+				var nl: Vector3 = n * LIFT
+				for i in range(1, vn - 1):
+					_tp.append(p0 + nl)
+					_tp.append(V[int(vs[i])] + nl)
+					_tp.append(V[int(vs[i + 1])] + nl)
+					_tn.append(n)
+					_tn.append(n)
+					_tn.append(n)
 			elif em != 0:
-				cls = 1
+				var nl2: Vector3 = n * LIFT
+				for i in range(1, vn - 1):
+					_fp.append(p0 + nl2)
+					_fp.append(V[int(vs[i])] + nl2)
+					_fp.append(V[int(vs[i + 1])] + nl2)
+					_fn.append(n)
+					_fn.append(n)
+					_fn.append(n)
 			elif gl != 0:
-				cls = 2
-			if cls == 0:
+				var nl3: Vector3 = n * LIFT
+				for i in range(1, vn - 1):
+					_gp.append(p0 + nl3)
+					_gp.append(V[int(vs[i])] + nl3)
+					_gp.append(V[int(vs[i + 1])] + nl3)
+					_gn.append(n)
+					_gn.append(n)
+					_gn.append(n)
+			else:
 				if n.y > 0.85 and c.y > -0.03 and c.y < 0.06:
 					tiles.append(c)
-			for i in range(1, vs.size() - 1):
-				var tri: Array = [0, i, i + 1]
-				for kk in tri:
-					var q2: Vector3 = V[int(vs[int(kk)])]
-					if cls == 1:
-						_fp.append(q2 + n * LIFT)
-						_fn.append(n)
-					elif cls == 2:
-						_gp.append(q2 + n * LIFT)
-						_gn.append(n)
-					elif cls == 3:
-						_tp.append(q2 + n * LIFT)
-						_tn.append(n)
-					else:
-						_hp.append(q2)
-						_hn.append(n)
+				for i in range(1, vn - 1):
+					_hp.append(p0)
+					_hp.append(V[int(vs[i])])
+					_hp.append(V[int(vs[i + 1])])
+					_hn.append(n)
+					_hn.append(n)
+					_hn.append(n)
 
 		var adj: Dictionary = {}
 		var vfaces: Dictionary = {}
@@ -644,13 +668,12 @@ func load_mesh(path: String) -> Dictionary:
 				var b2: int = int(vs2[(i + 1) % cnt2])
 				var key: int = mini(a2, b2) * 1000000 + maxi(a2, b2)
 				if not adj.has(key):
-					adj[key] = []
-				var lst: Array = adj[key]
-				lst.append(fi)
+					adj[key] = [fi]
+				else:
+					var lst: Array = adj[key]
+					lst.append(fi)
 
 		for e in E:
-			if typeof(e) != TYPE_ARRAY:
-				continue
 			var ea: Array = e
 			if ea.size() < 2:
 				continue
@@ -722,9 +745,10 @@ func load_mesh(path: String) -> Dictionary:
 						for vv in fd3.get("v", []):
 							var iv: int = int(vv)
 							if not vfaces.has(iv):
-								vfaces[iv] = []
-							var vl: Array = vfaces[iv]
-							vl.append(fi3)
+								vfaces[iv] = [fi3]
+							else:
+								var vl: Array = vfaces[iv]
+								vl.append(fi3)
 					vf_ready = true
 				var mid0: Vector3 = (A + B) * 0.5
 				var tol: float = maxf(maxd * 0.0005, dl * 0.02)
