@@ -1,4 +1,4 @@
-// verf line v25 · gamma additive
+// verf line v26 · lift 6mm
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -113,7 +113,7 @@ void vertex() {
 	if (kind > 0.5) { v_halo = glow_amount * 0.30; }
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
 
-	VERTEX = P + pv * (side * hw) + nrm * 0.002;
+	VERTEX = P + pv * (side * hw) + nrm * 0.006;
 	NORMAL = nrm;
 }
 

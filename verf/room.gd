@@ -869,7 +869,9 @@ func load_mesh(path: String) -> Dictionary:
 					if n1.dot(n2) >= 0.4:
 						N = (n1 + n2).normalized()
 					else:
-						N = n1
+						N = (n1 + n2).normalized()
+						if N.length() < 0.3:
+							N = n1
 			if N.length() < 0.5 and is_free:
 				if not vf_ready:
 					for fi3 in F.size():
