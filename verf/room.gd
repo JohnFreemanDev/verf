@@ -8,7 +8,7 @@ const CELL: float = 0.6
 const TICK: float = 0.10
 const WELD_MM: float = 1000.0
 const FOG_REF: float = 18.0
-const VER: String = "room v22"
+const VER: String = "room v23"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 const HULL_SHADER: Shader = preload("res://verf/hull.gdshader")
 const GLOW_SHADER: Shader = preload("res://verf/glow.gdshader")
@@ -533,18 +533,49 @@ func load_mesh(path: String) -> Dictionary:
 		res["why"] = "в json нет массива parts"
 		return res
 
-	_hp = PackedVector3Array()
-	_hn = PackedVector3Array()
-	_fp = PackedVector3Array()
-	_fn = PackedVector3Array()
-	_gp = PackedVector3Array()
-	_gn = PackedVector3Array()
-	_tp = PackedVector3Array()
-	_tn = PackedVector3Array()
-	_ea = PackedVector3Array()
-	_eb = PackedVector3Array()
-	_en = PackedVector3Array()
-	_es = PackedByteArray()
+	var cap_h: int = 0
+	var cap_e: int = 0
+	var cap_g: int = 0
+	var cap_t: int = 0
+	var cap_edge: int = 0
+	for p in parts:
+		var pd0: Dictionary = p
+		var F0: Array = pd0.get("F", [])
+		for f0 in F0:
+			var fd0: Dictionary = f0
+			var vs0: Array = fd0.get("v", [])
+			var nv0: int = vs0.size()
+			if nv0 < 3:
+				continue
+			var tri0: int = (nv0 - 2) * 3
+			if int(fd0.get("gate", 0)) != 0:
+				cap_t += tri0
+			elif int(fd0.get("em", 0)) != 0:
+				cap_e += tri0
+			elif int(fd0.get("glass", 0)) != 0:
+				cap_g += tri0
+			else:
+				cap_h += tri0
+		cap_edge += pd0.get("E", []).size()
+
+	_hp.resize(cap_h)
+	_hn.resize(cap_h)
+	_fp.resize(cap_e)
+	_fn.resize(cap_e)
+	_gp.resize(cap_g)
+	_gn.resize(cap_g)
+	_tp.resize(cap_t)
+	_tn.resize(cap_t)
+	_ea.resize(cap_edge)
+	_eb.resize(cap_edge)
+	_en.resize(cap_edge)
+	_es.resize(cap_edge)
+	var ih: int = 0
+	var ie: int = 0
+	var ig: int = 0
+	var it: int = 0
+	var iedge: int = 0
+
 	_lp = PackedVector3Array()
 	_lc = PackedColorArray()
 	_li = PackedInt32Array()
@@ -621,40 +652,44 @@ func load_mesh(path: String) -> Dictionary:
 			if gt != 0:
 				var nl: Vector3 = n * LIFT
 				for i in range(1, vn - 1):
-					_tp.append(p0 + nl)
-					_tp.append(V[int(vs[i])] + nl)
-					_tp.append(V[int(vs[i + 1])] + nl)
-					_tn.append(n)
-					_tn.append(n)
-					_tn.append(n)
+					_tp[it] = p0 + nl
+					_tp[it + 1] = V[int(vs[i])] + nl
+					_tp[it + 2] = V[int(vs[i + 1])] + nl
+					_tn[it] = n
+					_tn[it + 1] = n
+					_tn[it + 2] = n
+					it += 3
 			elif em != 0:
 				var nl2: Vector3 = n * LIFT
 				for i in range(1, vn - 1):
-					_fp.append(p0 + nl2)
-					_fp.append(V[int(vs[i])] + nl2)
-					_fp.append(V[int(vs[i + 1])] + nl2)
-					_fn.append(n)
-					_fn.append(n)
-					_fn.append(n)
+					_fp[ie] = p0 + nl2
+					_fp[ie + 1] = V[int(vs[i])] + nl2
+					_fp[ie + 2] = V[int(vs[i + 1])] + nl2
+					_fn[ie] = n
+					_fn[ie + 1] = n
+					_fn[ie + 2] = n
+					ie += 3
 			elif gl != 0:
 				var nl3: Vector3 = n * LIFT
 				for i in range(1, vn - 1):
-					_gp.append(p0 + nl3)
-					_gp.append(V[int(vs[i])] + nl3)
-					_gp.append(V[int(vs[i + 1])] + nl3)
-					_gn.append(n)
-					_gn.append(n)
-					_gn.append(n)
+					_gp[ig] = p0 + nl3
+					_gp[ig + 1] = V[int(vs[i])] + nl3
+					_gp[ig + 2] = V[int(vs[i + 1])] + nl3
+					_gn[ig] = n
+					_gn[ig + 1] = n
+					_gn[ig + 2] = n
+					ig += 3
 			else:
 				if n.y > 0.85 and c.y > -0.03 and c.y < 0.06:
 					tiles.append(c)
 				for i in range(1, vn - 1):
-					_hp.append(p0)
-					_hp.append(V[int(vs[i])])
-					_hp.append(V[int(vs[i + 1])])
-					_hn.append(n)
-					_hn.append(n)
-					_hn.append(n)
+					_hp[ih] = p0
+					_hp[ih + 1] = V[int(vs[i])]
+					_hp[ih + 2] = V[int(vs[i + 1])]
+					_hn[ih] = n
+					_hn[ih + 1] = n
+					_hn[ih + 2] = n
+					ih += 3
 
 		var adj: Dictionary = {}
 		var vfaces: Dictionary = {}
@@ -793,13 +828,24 @@ func load_mesh(path: String) -> Dictionary:
 			if strong:
 				ns += 1
 
-			_ea.append(A)
-			_eb.append(B)
-			_en.append(N)
-			if strong:
-				_es.append(1)
-			else:
-				_es.append(0)
+			_ea[iedge] = A
+			_eb[iedge] = B
+			_en[iedge] = N
+			_es[iedge] = 1 if strong else 0
+			iedge += 1
+
+	_hp.resize(ih)
+	_hn.resize(ih)
+	_fp.resize(ie)
+	_fn.resize(ie)
+	_gp.resize(ig)
+	_gn.resize(ig)
+	_tp.resize(it)
+	_tn.resize(it)
+	_ea.resize(iedge)
+	_eb.resize(iedge)
+	_en.resize(iedge)
+	_es.resize(iedge)
 
 	if _hp.is_empty() and _ea.is_empty():
 		res["why"] = "ни одной грани не собралось"
