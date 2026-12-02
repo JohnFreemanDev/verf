@@ -1,7 +1,9 @@
-// verf line v24 · gamma math, linear out
+// verf line v25 · gamma additive
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
+uniform float gamma_add = 1.0;
 uniform vec2 res = vec2(2560.0, 1440.0);
 uniform float width_px = 3.2;
 uniform float detail_k = 0.63;
@@ -28,8 +30,18 @@ float ch2l(float x) {
 	return mix(lo, hi, step(0.04045, x));
 }
 
+float l2ch(float x) {
+	float lo = x * 12.92;
+	float hi = 1.055 * pow(max(x, 0.0), 1.0 / 2.4) - 0.055;
+	return mix(lo, hi, step(0.0031308, x));
+}
+
 vec3 to_lin(vec3 c) {
 	return vec3(ch2l(c.r), ch2l(c.g), ch2l(c.b));
+}
+
+vec3 to_gam(vec3 c) {
+	return vec3(l2ch(c.r), l2ch(c.g), l2ch(c.b));
 }
 
 void vertex() {
@@ -96,10 +108,10 @@ void vertex() {
 	v_core_px = core_px;
 	v_side = side;
 	v_cc = mix(core_col, hot_col, (1.0 - dep) * 0.4);
-	v_a = (1.0 - cue * 0.8 * clamp(z / span, 0.0, 1.0)) * strength;
+	v_a = 1.0 - cue * 0.8 * clamp(z / span, 0.0, 1.0);
 	v_halo = glow_amount * 0.10;
 	if (kind > 0.5) { v_halo = glow_amount * 0.30; }
-	if (kind < 0.5) { v_a = v_a * inner; }
+	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
 
 	VERTEX = P + pv * (side * hw) + nrm * 0.002;
 	NORMAL = nrm;
@@ -111,11 +123,17 @@ void fragment() {
 		ALPHA = 1.0;
 	} else {
 		float s_px = abs(v_side) * v_real_px;
-		float cov = clamp(v_core_px + 0.5 - s_px, 0.0, 1.0);
-		cov *= clamp(v_real_px / max(v_core_px, 0.35), 0.0, 1.0);
+		float aa = max(fwidth(s_px), 0.35);
+		float cov = clamp((v_core_px + aa * 0.5 - s_px) / aa, 0.0, 1.0);
 		float h = pow(clamp(1.0 - abs(v_side), 0.0, 1.0), 2.0) * (1.0 - cov);
 		vec3 col = v_cc * (cov * v_a) + glow_col * (h * v_halo * v_a);
-		ALBEDO = to_lin(col);
+		if (gamma_add > 0.5) {
+			vec3 dl = texture(screen_tex, SCREEN_UV).rgb;
+			vec3 dg = to_gam(dl);
+			ALBEDO = max(to_lin(dg + col) - dl, vec3(0.0));
+		} else {
+			ALBEDO = to_lin(col);
+		}
 		ALPHA = 1.0;
 	}
 }

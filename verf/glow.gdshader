@@ -1,7 +1,9 @@
-// verf glow v3 · guide dimming
+// verf glow v4 · gamma additive
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, specular_disabled;
 
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
+uniform float gamma_add = 1.0;
 uniform int kind = 0;
 uniform vec3 core_col = vec3(1.0, 0.188, 0.275);
 uniform vec3 hot_col = vec3(1.0, 0.886, 0.902);
@@ -24,8 +26,18 @@ float ch2l(float x) {
 	return mix(lo, hi, step(0.04045, x));
 }
 
+float l2ch(float x) {
+	float lo = x * 12.92;
+	float hi = 1.055 * pow(max(x, 0.0), 1.0 / 2.4) - 0.055;
+	return mix(lo, hi, step(0.0031308, x));
+}
+
 vec3 to_lin(vec3 c) {
 	return vec3(ch2l(c.r), ch2l(c.g), ch2l(c.b));
+}
+
+vec3 to_gam(vec3 c) {
+	return vec3(l2ch(c.r), l2ch(c.g), l2ch(c.b));
 }
 
 void vertex() {
@@ -52,6 +64,12 @@ void fragment() {
 		col = mix(core_col, hot_col, 0.5) * ((0.10 + 0.45 * lv) * v_fog);
 		col += glow_col * (0.2 * glow_amount * lv);
 	}
-	ALBEDO = to_lin(col);
+	if (gamma_add > 0.5) {
+		vec3 dl = texture(screen_tex, SCREEN_UV).rgb;
+		vec3 dg = to_gam(dl);
+		ALBEDO = max(to_lin(dg + col) - dl, vec3(0.0));
+	} else {
+		ALBEDO = to_lin(col);
+	}
 	ALPHA = 1.0;
 }
