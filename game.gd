@@ -25,9 +25,17 @@ var _fps_t := 0.0
 var _font: FontVariation
 var _last_mode := true
 var _warned := false
+var _tm := 0
+var _laps: Array = []
+
+func _lap(label: String) -> void:
+	var now := Time.get_ticks_msec()
+	_laps.append(label + " " + str(now - _tm))
+	_tm = now
 
 func _ready() -> void:
 	name = "Game"
+	_tm = Time.get_ticks_msec()
 	Verf.reset_runtime()
 	VerfRoom.current = null
 	TripodLines.clear()
@@ -38,6 +46,7 @@ func _ready() -> void:
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	vp.scaling_3d_scale = 2.0
+	_lap("сброс")
 	if not FileAccess.file_exists(ROOM_JSON):
 		boot_error = "Нет " + ROOM_JSON + "\nВыгрузи отсек кнопкой МЕШ .JSON и положи файл сюда."
 		return
@@ -48,6 +57,7 @@ func _ready() -> void:
 	if meta.is_empty():
 		boot_error = "Нет или не читается " + RIG_JSON
 		return
+	_lap("риг-json")
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
@@ -63,6 +73,7 @@ func _ready() -> void:
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
+	_lap("среда")
 
 	var r := VerfRoom.from_json(ROOM_JSON)
 	if not bool(r["ok"]):
@@ -72,17 +83,23 @@ func _ready() -> void:
 	add_child(_room)
 	_spawn = r["spawn"]
 	var faces: PackedVector3Array = r["faces"]
+	_lap("комната")
 	var tris := _make_collision(faces)
+	_lap("коллизия")
 	print("[ВЕРФЬ] ", String(r["info"]), " · коллизия ", tris)
 
 	casings = Casings.new()
 	add_child(casings)
+	_lap("гильзы")
 
 	tripod = Tripod.new()
 	add_child(tripod)
 	var rroot := (load(RIG_GLTF) as PackedScene).instantiate() as Node3D
+	_lap("gltf")
 	Verf.dress(rroot)
+	_lap("dress")
 	var err := tripod.setup(rroot, meta)
+	_lap("setup+ленты")
 	if err != "":
 		boot_error = "Риг не встал: " + err
 		tripod.queue_free()
@@ -99,9 +116,11 @@ func _ready() -> void:
 	add_child(cam)
 	cam.current = true
 	cam_yaw = tripod.yaw + PI
+	_lap("камера")
 
 	look = Look.new()
 	add_child(look)
+	_lap("пульт")
 
 	var mono := SystemFont.new()
 	mono.font_names = PackedStringArray(["Cascadia Mono", "JetBrains Mono", "Consolas", "DejaVu Sans Mono", "monospace"])
@@ -144,11 +163,14 @@ func _ready() -> void:
 	_fps.add_theme_constant_override("shadow_offset_y", 1)
 	_fps.text = "FPS —"
 	layer.add_child(_fps)
+	_lap("hud")
 
 	Verf.set_console(true)
 	_last_mode = true
 	_paint_mode()
 	Verf.push_all()
+	_lap("финал")
+	print("[ВЕРФЬ] этапы мс · ", " · ".join(_laps))
 
 func _paint_mode() -> void:
 	if _mode == null:

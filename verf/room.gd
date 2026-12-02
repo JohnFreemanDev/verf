@@ -8,7 +8,9 @@ const CELL: float = 0.6
 const TICK: float = 0.10
 const WELD_MM: float = 1000.0
 const FOG_REF: float = 18.0
-const VER: String = "room v23"
+const VER: String = "room v24"
+const CACHE_VER: String = "c1"
+const CACHE_PATH: String = "user://verf_room_cache.res"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 const HULL_SHADER: Shader = preload("res://verf/hull.gdshader")
 const GLOW_SHADER: Shader = preload("res://verf/glow.gdshader")
@@ -48,6 +50,9 @@ var _lp: PackedVector3Array = PackedVector3Array()
 var _lc: PackedColorArray = PackedColorArray()
 var _li: PackedInt32Array = PackedInt32Array()
 
+var _st_mesh: ArrayMesh = null
+var _ln_mesh: ArrayMesh = null
+
 var _mat_h: ShaderMaterial = null
 var _mat_f: ShaderMaterial = null
 var _mat_g: ShaderMaterial = null
@@ -67,6 +72,10 @@ static func from_json(path: String) -> Dictionary:
 	if bool(res["ok"]):
 		current = inst
 	return res
+
+static func drop_cache() -> void:
+	if FileAccess.file_exists(CACHE_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(CACHE_PATH))
 
 static func stat() -> String:
 	if current != null and is_instance_valid(current):
@@ -153,6 +162,15 @@ func _read(path: String) -> Dictionary:
 	if typeof(j) != TYPE_DICTIONARY:
 		return {}
 	return j as Dictionary
+
+func _sig(path: String) -> String:
+	var mt: int = FileAccess.get_modified_time(path)
+	var sz: int = 0
+	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if f != null:
+		sz = int(f.get_length())
+		f.close()
+	return VER + "|" + CACHE_VER + "|" + path + "|" + str(mt) + "|" + str(sz)
 
 func _mk_mat(additive: bool) -> StandardMaterial3D:
 	var m: StandardMaterial3D = StandardMaterial3D.new()
@@ -245,8 +263,24 @@ func _push_gpu() -> void:
 	_last_vs = Verf.view_size
 	_last_focal = focal
 
-func _add_surf(mesh: ArrayMesh, pos: PackedVector3Array, nrm: PackedVector3Array, mat: Material) -> void:
-	if pos.is_empty() or mat == null:
+func _make_mats() -> void:
+	_mat_h = ShaderMaterial.new()
+	_mat_h.shader = HULL_SHADER
+	_mat_f = ShaderMaterial.new()
+	_mat_f.shader = GLOW_SHADER
+	_mat_g = ShaderMaterial.new()
+	_mat_g.shader = GLOW_SHADER
+	_mat_t = ShaderMaterial.new()
+	_mat_t.shader = GLOW_SHADER
+	_mat_l = _mk_mat(true)
+	_mat_gpu = ShaderMaterial.new()
+	_mat_gpu.shader = LINE_SHADER
+	_push_hull()
+	_push_glow()
+	_push_gpu()
+
+func _add_surf(mesh: ArrayMesh, pos: PackedVector3Array, nrm: PackedVector3Array) -> void:
+	if pos.is_empty():
 		return
 	var a: Array = []
 	a.resize(Mesh.ARRAY_MAX)
@@ -254,61 +288,31 @@ func _add_surf(mesh: ArrayMesh, pos: PackedVector3Array, nrm: PackedVector3Array
 	if nrm.size() == pos.size():
 		a[Mesh.ARRAY_NORMAL] = nrm
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
-	mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
 
-func _mesh_static() -> ArrayMesh:
+func _build_static() -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
-	_add_surf(mesh, _hp, _hn, _mat_h)
-	_add_surf(mesh, _fp, _fn, _mat_f)
-	_add_surf(mesh, _gp, _gn, _mat_g)
-	_add_surf(mesh, _tp, _tn, _mat_t)
+	_add_surf(mesh, _hp, _hn)
+	_add_surf(mesh, _fp, _fn)
+	_add_surf(mesh, _gp, _gn)
+	_add_surf(mesh, _tp, _tn)
 	return mesh
 
-func _ensure_cpu() -> void:
-	if _cpu_ready:
+func _bind_static(mesh: ArrayMesh) -> void:
+	if mesh == null:
 		return
-	var n: int = _ea.size()
-	_lp.resize(n * 4)
-	_lc.resize(n * 4)
-	_li.resize(n * 6)
-	for i in n:
-		var up: Vector3 = _en[i] * LIFT
-		var lat: Vector3 = _en[i].cross(Vector3.UP) * 0.004
-		if lat.length() < 1e-6:
-			lat = Vector3.RIGHT * 0.004
-		var b: int = i * 4
-		_lp[b] = _ea[i] + up - lat
-		_lp[b + 1] = _ea[i] + up + lat
-		_lp[b + 2] = _eb[i] + up + lat
-		_lp[b + 3] = _eb[i] + up - lat
-		var c: Color = Color(1.0, 0.4, 0.5, 1.0)
-		_lc[b] = c
-		_lc[b + 1] = c
-		_lc[b + 2] = c
-		_lc[b + 3] = c
-		var q: int = i * 6
-		_li[q] = b
-		_li[q + 1] = b + 1
-		_li[q + 2] = b + 2
-		_li[q + 3] = b
-		_li[q + 4] = b + 2
-		_li[q + 5] = b + 3
-	_cpu_ready = true
+	var mats: Array = []
+	if not _hp.is_empty():
+		mats.append(_mat_h)
+	if not _fp.is_empty():
+		mats.append(_mat_f)
+	if not _gp.is_empty():
+		mats.append(_mat_g)
+	if not _tp.is_empty():
+		mats.append(_mat_t)
+	for i in mini(mats.size(), mesh.get_surface_count()):
+		mesh.surface_set_material(i, mats[i])
 
-func _mesh_lines() -> ArrayMesh:
-	_ensure_cpu()
-	var mesh: ArrayMesh = ArrayMesh.new()
-	if _lp.size() > 0:
-		var a: Array = []
-		a.resize(Mesh.ARRAY_MAX)
-		a[Mesh.ARRAY_VERTEX] = _lp
-		a[Mesh.ARRAY_COLOR] = _lc
-		a[Mesh.ARRAY_INDEX] = _li
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
-		mesh.surface_set_material(0, _mat_l)
-	return mesh
-
-func _mesh_gpu() -> ArrayMesh:
+func _build_gpu() -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
 	var n: int = _ea.size()
 	if n == 0:
@@ -374,7 +378,50 @@ func _mesh_gpu() -> ArrayMesh:
 	a[Mesh.ARRAY_TANGENT] = vt
 	a[Mesh.ARRAY_INDEX] = vi
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
-	mesh.surface_set_material(0, _mat_gpu)
+	return mesh
+
+func _ensure_cpu() -> void:
+	if _cpu_ready:
+		return
+	var n: int = _ea.size()
+	_lp.resize(n * 4)
+	_lc.resize(n * 4)
+	_li.resize(n * 6)
+	for i in n:
+		var up: Vector3 = _en[i] * LIFT
+		var lat: Vector3 = _en[i].cross(Vector3.UP) * 0.004
+		if lat.length() < 1e-6:
+			lat = Vector3.RIGHT * 0.004
+		var b: int = i * 4
+		_lp[b] = _ea[i] + up - lat
+		_lp[b + 1] = _ea[i] + up + lat
+		_lp[b + 2] = _eb[i] + up + lat
+		_lp[b + 3] = _eb[i] + up - lat
+		var c: Color = Color(1.0, 0.4, 0.5, 1.0)
+		_lc[b] = c
+		_lc[b + 1] = c
+		_lc[b + 2] = c
+		_lc[b + 3] = c
+		var q: int = i * 6
+		_li[q] = b
+		_li[q + 1] = b + 1
+		_li[q + 2] = b + 2
+		_li[q + 3] = b
+		_li[q + 4] = b + 2
+		_li[q + 5] = b + 3
+	_cpu_ready = true
+
+func _mesh_lines() -> ArrayMesh:
+	_ensure_cpu()
+	var mesh: ArrayMesh = ArrayMesh.new()
+	if _lp.size() > 0:
+		var a: Array = []
+		a.resize(Mesh.ARRAY_MAX)
+		a[Mesh.ARRAY_VERTEX] = _lp
+		a[Mesh.ARRAY_COLOR] = _lc
+		a[Mesh.ARRAY_INDEX] = _li
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		mesh.surface_set_material(0, _mat_l)
 	return mesh
 
 func _clear_overrides(mi: MeshInstance3D) -> void:
@@ -388,7 +435,11 @@ func _apply_lines() -> void:
 		return
 	if _gpu:
 		_push_gpu()
-		_ml.mesh = _mesh_gpu()
+		if _ln_mesh == null:
+			_ln_mesh = _build_gpu()
+		if _ln_mesh.get_surface_count() > 0:
+			_ln_mesh.surface_set_material(0, _mat_gpu)
+		_ml.mesh = _ln_mesh
 	else:
 		_ml.mesh = _mesh_lines()
 	_clear_overrides(_ml)
@@ -401,7 +452,8 @@ func rebuild() -> void:
 	_push_hull()
 	_push_glow()
 	_force = true
-	_mi.mesh = _mesh_static()
+	_bind_static(_st_mesh)
+	_mi.mesh = _st_mesh
 	_clear_overrides(_mi)
 	_apply_lines()
 
@@ -519,10 +571,61 @@ func tick_lines(cam: Camera3D, delta: float) -> void:
 	_ml.mesh = _mesh_lines()
 	_clear_overrides(_ml)
 
+func _mount(mn: Vector3, mx: Vector3, res: Dictionary) -> void:
+	_make_mats()
+	Verf.P["bloom"] = 0.0
+	Verf.push_all()
+	if Verf.env != null:
+		Verf.env.glow_enabled = false
+		Verf.env.glow_intensity = 0.0
+	name = "Room"
+	_mi = MeshInstance3D.new()
+	_mi.name = "RoomMesh"
+	_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_mi)
+	_ml = MeshInstance3D.new()
+	_ml.name = "RoomLines"
+	_ml.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_ml)
+	var pad: float = 0.5
+	_ml.custom_aabb = AABB(mn - Vector3(pad, pad, pad), (mx - mn) + Vector3(pad, pad, pad) * 2.0)
+	_ok = true
+	_force = true
+	_upd = 0
+	_bind_static(_st_mesh)
+	_mi.mesh = _st_mesh
+	_apply_lines()
+	res["ok"] = true
+	res["node"] = self
+	res["faces"] = _hp
+	res["spawn"] = _spawn
+	res["info"] = _info
+
 func load_mesh(path: String) -> Dictionary:
 	var res: Dictionary = {"ok": false, "why": "", "node": null,
 		"faces": PackedVector3Array(), "spawn": Vector3.ZERO, "info": ""}
 	var _t0: int = Time.get_ticks_msec()
+	var sg: String = _sig(path)
+
+	if ResourceLoader.exists(CACHE_PATH):
+		var c: VerfRoomCache = load(CACHE_PATH) as VerfRoomCache
+		if c != null and c.sig == sg and c.mesh_static != null:
+			_ea = c.ea
+			_eb = c.eb
+			_en = c.en
+			_es = c.es
+			_ports = c.ports
+			_cells_w = c.cells
+			_spawn = c.spawn
+			_info = c.info
+			_st_mesh = c.mesh_static
+			_ln_mesh = c.mesh_lines
+			_hp = _st_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] if _st_mesh.get_surface_count() > 0 else PackedVector3Array()
+			_cpu_ready = false
+			_mount(c.box_min, c.box_max, res)
+			print("[ВЕРФЬ] комната из кэша · ", Time.get_ticks_msec() - _t0, " мс")
+			return res
+
 	var j: Dictionary = _read(path)
 	var _t_read: int = Time.get_ticks_msec()
 	if j.is_empty():
@@ -540,11 +643,9 @@ func load_mesh(path: String) -> Dictionary:
 	var cap_edge: int = 0
 	for p in parts:
 		var pd0: Dictionary = p
-		var F0: Array = pd0.get("F", [])
-		for f0 in F0:
+		for f0 in pd0.get("F", []):
 			var fd0: Dictionary = f0
-			var vs0: Array = fd0.get("v", [])
-			var nv0: int = vs0.size()
+			var nv0: int = (fd0.get("v", []) as Array).size()
 			if nv0 < 3:
 				continue
 			var tri0: int = (nv0 - 2) * 3
@@ -556,7 +657,7 @@ func load_mesh(path: String) -> Dictionary:
 				cap_g += tri0
 			else:
 				cap_h += tri0
-		cap_edge += pd0.get("E", []).size()
+		cap_edge += (pd0.get("E", []) as Array).size()
 
 	_hp.resize(cap_h)
 	_hn.resize(cap_h)
@@ -695,8 +796,7 @@ func load_mesh(path: String) -> Dictionary:
 		var vfaces: Dictionary = {}
 		var vf_ready: bool = false
 		for fi in F.size():
-			var fd2: Dictionary = F[fi]
-			var vs2: Array = fd2.get("v", [])
+			var vs2: Array = (F[fi] as Dictionary).get("v", [])
 			var cnt2: int = vs2.size()
 			for i in cnt2:
 				var a2: int = int(vs2[i])
@@ -705,8 +805,7 @@ func load_mesh(path: String) -> Dictionary:
 				if not adj.has(key):
 					adj[key] = [fi]
 				else:
-					var lst: Array = adj[key]
-					lst.append(fi)
+					(adj[key] as Array).append(fi)
 
 		for e in E:
 			var ea: Array = e
@@ -722,7 +821,6 @@ func load_mesh(path: String) -> Dictionary:
 			var dl: float = dv.length()
 			if dl < 1e-7:
 				continue
-
 			var qa := Vector3i(int(round(A.x * WELD_MM)), int(round(A.y * WELD_MM)), int(round(A.z * WELD_MM)))
 			var qb := Vector3i(int(round(B.x * WELD_MM)), int(round(B.y * WELD_MM)), int(round(B.z * WELD_MM)))
 			if qa == qb:
@@ -761,8 +859,7 @@ func load_mesh(path: String) -> Dictionary:
 				N = _v3(ea[3])
 				if N.length() > 0.5:
 					hit_n += 1
-			var key2: int = mini(ai, bi) * 1000000 + maxi(ai, bi)
-			var fs: Array = adj.get(key2, [])
+			var fs: Array = adj.get(mini(ai, bi) * 1000000 + maxi(ai, bi), [])
 			if N.length() < 0.5:
 				if fs.size() == 1:
 					N = FN[int(fs[0])]
@@ -776,14 +873,12 @@ func load_mesh(path: String) -> Dictionary:
 			if N.length() < 0.5 and is_free:
 				if not vf_ready:
 					for fi3 in F.size():
-						var fd3: Dictionary = F[fi3]
-						for vv in fd3.get("v", []):
+						for vv in (F[fi3] as Dictionary).get("v", []):
 							var iv: int = int(vv)
 							if not vfaces.has(iv):
 								vfaces[iv] = [fi3]
 							else:
-								var vl: Array = vfaces[iv]
-								vl.append(fi3)
+								(vfaces[iv] as Array).append(fi3)
 					vf_ready = true
 				var mid0: Vector3 = (A + B) * 0.5
 				var tol: float = maxf(maxd * 0.0005, dl * 0.02)
@@ -822,12 +917,9 @@ func load_mesh(path: String) -> Dictionary:
 			if is_free:
 				strong = false
 			elif fs.size() >= 2:
-				var m1: Vector3 = FN[int(fs[0])]
-				var m2: Vector3 = FN[int(fs[1])]
-				strong = m1.dot(m2) < 0.4
+				strong = FN[int(fs[0])].dot(FN[int(fs[1])]) < 0.4
 			if strong:
 				ns += 1
-
 			_ea[iedge] = A
 			_eb[iedge] = B
 			_en[iedge] = N
@@ -855,43 +947,20 @@ func load_mesh(path: String) -> Dictionary:
 		mx = Vector3.ONE
 	var _t_edges: int = Time.get_ticks_msec()
 
-	_mat_h = ShaderMaterial.new()
-	_mat_h.shader = HULL_SHADER
-	_mat_f = ShaderMaterial.new()
-	_mat_f.shader = GLOW_SHADER
-	_mat_g = ShaderMaterial.new()
-	_mat_g.shader = GLOW_SHADER
-	_mat_t = ShaderMaterial.new()
-	_mat_t.shader = GLOW_SHADER
-	_mat_l = _mk_mat(true)
-	_mat_gpu = ShaderMaterial.new()
-	_mat_gpu.shader = LINE_SHADER
-	_push_hull()
-	_push_glow()
-	_push_gpu()
-
-	Verf.P["bloom"] = 0.0
-	Verf.push_all()
-	if Verf.env != null:
-		Verf.env.glow_enabled = false
-		Verf.env.glow_intensity = 0.0
-
 	var nav: Array = j.get("nav", [])
 	for gi in _groups.size():
 		var xf2 := _group_xf(gi)
 		if gi >= nav.size():
 			continue
 		var nd: Dictionary = nav[gi]
-		var cells: Array = nd.get("cells", [])
-		for cv in cells:
+		for cv in nd.get("cells", []):
 			if typeof(cv) != TYPE_ARRAY:
 				continue
 			var ca: Array = cv
 			if ca.size() < 2:
 				continue
 			_cells_w.append(xf2 * Vector3(float(ca[0]) * CELL, 0.0, float(ca[1]) * CELL))
-		var ports: Array = nd.get("ports", [])
-		for pv in ports:
+		for pv in nd.get("ports", []):
 			if typeof(pv) != TYPE_DICTIONARY:
 				continue
 			var pd2: Dictionary = pv
@@ -917,32 +986,32 @@ func load_mesh(path: String) -> Dictionary:
 				best = t
 		_spawn = Vector3(best.x, best.y, best.z)
 
-	_info = "%s · групп %d · частей %d · граней %d · рёбер %d (контур %d / деталь %d) · нормалей из файла %d · дублей %d · стекло %d · поле %d · портов %d · клеток %d" % [
+	_info = "%s · групп %d · частей %d · граней %d · рёбер %d (контур %d / деталь %d) · нормалей %d · дублей %d · стекло %d · поле %d · портов %d · клеток %d" % [
 		VER, _groups.size(), parts.size(), nf, ne, ns, ne - ns, hit_n, dup,
 		_gp.size() / 3, _tp.size() / 3, _ports.size(), _cells_w.size()]
 
-	name = "Room"
-	_mi = MeshInstance3D.new()
-	_mi.name = "RoomMesh"
-	_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_mi)
-	_ml = MeshInstance3D.new()
-	_ml.name = "RoomLines"
-	_ml.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_ml)
-	var pad: float = 0.5
-	_ml.custom_aabb = AABB(mn - Vector3(pad, pad, pad), (mx - mn) + Vector3(pad, pad, pad) * 2.0)
-	_ok = true
-	_force = true
-	_upd = 0
-	_mi.mesh = _mesh_static()
-	_apply_lines()
-	var _t_mesh: int = Time.get_ticks_msec()
-	print("[ВЕРФЬ] фазы мс · чтение+парс ", _t_read - _t0, " · грани+рёбра ", _t_edges - _t_read, " · меши+nav ", _t_mesh - _t_edges)
+	_st_mesh = _build_static()
+	_ln_mesh = _build_gpu()
 
-	res["ok"] = true
-	res["node"] = self
-	res["faces"] = _hp
-	res["spawn"] = _spawn
-	res["info"] = _info
+	var cache := VerfRoomCache.new()
+	cache.sig = sg
+	cache.mesh_static = _st_mesh
+	cache.mesh_lines = _ln_mesh
+	cache.ea = _ea
+	cache.eb = _eb
+	cache.en = _en
+	cache.es = _es
+	cache.ports = _ports
+	cache.cells = _cells_w
+	cache.spawn = _spawn
+	cache.box_min = mn
+	cache.box_max = mx
+	cache.info = _info
+	var err := ResourceSaver.save(cache, CACHE_PATH)
+	if err != OK:
+		push_warning("[ВЕРФЬ] кэш не записан: " + str(err))
+
+	_mount(mn, mx, res)
+	var _t_mesh: int = Time.get_ticks_msec()
+	print("[ВЕРФЬ] фазы мс · чтение+парс ", _t_read - _t0, " · грани+рёбра ", _t_edges - _t_read, " · меши+nav+кэш ", _t_mesh - _t_edges)
 	return res
