@@ -1,4 +1,4 @@
-// verf line v26 · lift 6mm
+// verf line v27 · no per-vertex normal flip
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -62,7 +62,6 @@ void vertex() {
 	vec3 fwd = -to_cam;
 	float fl = length(fwd);
 	if (fl > 1e-6) { fwd = fwd / fl; } else { fwd = vec3(0.0, 0.0, 1.0); }
-	if (dot(nrm, to_cam) < 0.0) { nrm = -nrm; }
 
 	vec3 pv = cross(d, nrm);
 	float pl = length(pv);
