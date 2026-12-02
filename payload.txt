@@ -9,7 +9,7 @@ const CELL: float = 0.6
 const TICK: float = 0.10
 const WELD_MM: float = 1000.0
 const FOG_REF: float = 18.0
-const VER: String = "room v20"
+const VER: String = "room v21"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 const HULL_SHADER: Shader = preload("res://verf/hull.gdshader")
 const GLOW_SHADER: Shader = preload("res://verf/glow.gdshader")
@@ -18,6 +18,7 @@ var _mi: MeshInstance3D = null
 var _ml: MeshInstance3D = null
 var _ok: bool = false
 var _gpu: bool = true
+var _cpu_ready: bool = false
 var _spawn: Vector3 = Vector3.ZERO
 var _info: String = "комната не собрана"
 var _px: float = 0.0
@@ -34,17 +35,12 @@ var _last_focal: float = -1.0
 
 var _hp: PackedVector3Array = PackedVector3Array()
 var _hn: PackedVector3Array = PackedVector3Array()
-var _ht: PackedFloat32Array = PackedFloat32Array()
-var _hc: PackedColorArray = PackedColorArray()
 var _fp: PackedVector3Array = PackedVector3Array()
 var _fn: PackedVector3Array = PackedVector3Array()
-var _fc: PackedColorArray = PackedColorArray()
 var _gp: PackedVector3Array = PackedVector3Array()
 var _gn: PackedVector3Array = PackedVector3Array()
-var _gc: PackedColorArray = PackedColorArray()
 var _tp: PackedVector3Array = PackedVector3Array()
 var _tn: PackedVector3Array = PackedVector3Array()
-var _tc: PackedColorArray = PackedColorArray()
 var _ea: PackedVector3Array = PackedVector3Array()
 var _eb: PackedVector3Array = PackedVector3Array()
 var _en: PackedVector3Array = PackedVector3Array()
@@ -146,10 +142,6 @@ func _scaled(c: Color, k: float) -> Color:
 func _raw(c: Color) -> Vector3:
 	return Vector3(c.r, c.g, c.b)
 
-func _lin(c: Color) -> Vector3:
-	var l: Color = _s2l(c)
-	return Vector3(l.r, l.g, l.b)
-
 func _read(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		return {}
@@ -196,16 +188,6 @@ func _newell(vs: Array, V: Array) -> Vector3:
 	if n.length() < 1e-7:
 		return Vector3.UP
 	return n.normalized()
-
-func _colors() -> void:
-	for i in _ht.size():
-		_hc[i] = Color(1.0, 1.0, 1.0, clampf(_ht[i], 0.0, 0.96))
-	for i in _fp.size():
-		_fc[i] = Color(1.0, 1.0, 1.0, 1.0)
-	for i in _gp.size():
-		_gc[i] = Color(1.0, 1.0, 1.0, 1.0)
-	for i in _tp.size():
-		_tc[i] = Color(1.0, 1.0, 1.0, 1.0)
 
 func _focal_now(ss: float) -> float:
 	var vh: float = maxf(Verf.view_size.y * ss, 1.0)
@@ -264,13 +246,12 @@ func _push_gpu() -> void:
 	_last_vs = Verf.view_size
 	_last_focal = focal
 
-func _add_surf(mesh: ArrayMesh, pos: PackedVector3Array, nrm: PackedVector3Array, col: PackedColorArray, mat: Material) -> void:
+func _add_surf(mesh: ArrayMesh, pos: PackedVector3Array, nrm: PackedVector3Array, mat: Material) -> void:
 	if pos.is_empty() or mat == null:
 		return
 	var a: Array = []
 	a.resize(Mesh.ARRAY_MAX)
 	a[Mesh.ARRAY_VERTEX] = pos
-	a[Mesh.ARRAY_COLOR] = col
 	if nrm.size() == pos.size():
 		a[Mesh.ARRAY_NORMAL] = nrm
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
@@ -278,13 +259,45 @@ func _add_surf(mesh: ArrayMesh, pos: PackedVector3Array, nrm: PackedVector3Array
 
 func _mesh_static() -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
-	_add_surf(mesh, _hp, _hn, _hc, _mat_h)
-	_add_surf(mesh, _fp, _fn, _fc, _mat_f)
-	_add_surf(mesh, _gp, _gn, _gc, _mat_g)
-	_add_surf(mesh, _tp, _tn, _tc, _mat_t)
+	_add_surf(mesh, _hp, _hn, _mat_h)
+	_add_surf(mesh, _fp, _fn, _mat_f)
+	_add_surf(mesh, _gp, _gn, _mat_g)
+	_add_surf(mesh, _tp, _tn, _mat_t)
 	return mesh
 
+func _ensure_cpu() -> void:
+	if _cpu_ready:
+		return
+	var n: int = _ea.size()
+	_lp.resize(n * 4)
+	_lc.resize(n * 4)
+	_li.resize(n * 6)
+	for i in n:
+		var up: Vector3 = _en[i] * LIFT
+		var lat: Vector3 = _en[i].cross(Vector3.UP) * 0.004
+		if lat.length() < 1e-6:
+			lat = Vector3.RIGHT * 0.004
+		var b: int = i * 4
+		_lp[b] = _ea[i] + up - lat
+		_lp[b + 1] = _ea[i] + up + lat
+		_lp[b + 2] = _eb[i] + up + lat
+		_lp[b + 3] = _eb[i] + up - lat
+		var c: Color = Color(1.0, 0.4, 0.5, 1.0)
+		_lc[b] = c
+		_lc[b + 1] = c
+		_lc[b + 2] = c
+		_lc[b + 3] = c
+		var q: int = i * 6
+		_li[q] = b
+		_li[q + 1] = b + 1
+		_li[q + 2] = b + 2
+		_li[q + 3] = b
+		_li[q + 4] = b + 2
+		_li[q + 5] = b + 3
+	_cpu_ready = true
+
 func _mesh_lines() -> ArrayMesh:
+	_ensure_cpu()
 	var mesh: ArrayMesh = ArrayMesh.new()
 	if _lp.size() > 0:
 		var a: Array = []
@@ -378,7 +391,6 @@ func rebuild() -> void:
 		return
 	if _mi == null or not is_instance_valid(_mi):
 		return
-	_colors()
 	_push_hull()
 	_push_glow()
 	_force = true
@@ -408,6 +420,7 @@ func tick_lines(cam: Camera3D, delta: float) -> void:
 				_mat_gpu.set_shader_parameter("res", Verf.view_size * ss)
 				_mat_gpu.set_shader_parameter("width_px", _px * ss)
 		return
+	_ensure_cpu()
 	_acc += delta
 	var cp: Vector3 = cam.global_position
 	var cf: Vector3 = -cam.global_transform.basis.z
@@ -515,7 +528,6 @@ func load_mesh(path: String) -> Dictionary:
 
 	_hp = PackedVector3Array()
 	_hn = PackedVector3Array()
-	_ht = PackedFloat32Array()
 	_fp = PackedVector3Array()
 	_fn = PackedVector3Array()
 	_gp = PackedVector3Array()
@@ -526,42 +538,44 @@ func load_mesh(path: String) -> Dictionary:
 	_eb = PackedVector3Array()
 	_en = PackedVector3Array()
 	_es = PackedByteArray()
+	_lp = PackedVector3Array()
+	_lc = PackedColorArray()
+	_li = PackedInt32Array()
+	_cpu_ready = false
 	_groups = j.get("groups", [])
 	_ports = []
 	_cells_w = PackedVector3Array()
+
+	var bb: Dictionary = j.get("bbox", {})
+	var bsz: Vector3 = _v3(bb.get("size", [10, 3, 10]))
+	var maxd: float = maxf(bsz.x, maxf(bsz.y, bsz.z))
+	if maxd < 0.001:
+		maxd = 10.0
 
 	var ld: Vector3 = Vector3(-0.42, 0.78, -0.46).normalized()
 	var tiles: Array[Vector3] = []
 	var mn: Vector3 = Vector3(1e18, 1e18, 1e18)
 	var mx: Vector3 = Vector3(-1e18, -1e18, -1e18)
-	for p in parts:
-		var pd: Dictionary = p
-		var raw0: Array = pd.get("V", [])
-		for a in raw0:
-			var q: Vector3 = _v3(a)
-			mn.x = minf(mn.x, q.x)
-			mn.y = minf(mn.y, q.y)
-			mn.z = minf(mn.z, q.z)
-			mx.x = maxf(mx.x, q.x)
-			mx.y = maxf(mx.y, q.y)
-			mx.z = maxf(mx.z, q.z)
-	if mn.x > mx.x:
-		res["why"] = "геометрия пуста"
-		return res
-	var maxd: float = maxf(mx.x - mn.x, maxf(mx.y - mn.y, mx.z - mn.z))
 	var nf: int = 0
 	var ne: int = 0
 	var ns: int = 0
 	var dup: int = 0
 	var hit_n: int = 0
-	var seen_edges: Dictionary = {}
+	var seen: Dictionary = {}
 
 	for p in parts:
 		var pd: Dictionary = p
 		var raw: Array = pd.get("V", [])
 		var V: Array[Vector3] = []
 		for a in raw:
-			V.append(_v3(a))
+			var q: Vector3 = _v3(a)
+			V.append(q)
+			mn.x = minf(mn.x, q.x)
+			mn.y = minf(mn.y, q.y)
+			mn.z = minf(mn.z, q.z)
+			mx.x = maxf(mx.x, q.x)
+			mx.y = maxf(mx.y, q.y)
+			mx.z = maxf(mx.z, q.z)
 		if V.is_empty():
 			continue
 		var F: Array = pd.get("F", [])
@@ -602,8 +616,6 @@ func load_mesh(path: String) -> Dictionary:
 			if cls == 0:
 				if n.y > 0.85 and c.y > -0.03 and c.y < 0.06:
 					tiles.append(c)
-			var lam: float = clampf(n.dot(ld) * 0.5 + 0.5, 0.0, 1.0)
-			var tone: float = 0.30 + 0.42 * lam
 			for i in range(1, vs.size() - 1):
 				var tri: Array = [0, i, i + 1]
 				for kk in tri:
@@ -620,10 +632,10 @@ func load_mesh(path: String) -> Dictionary:
 					else:
 						_hp.append(q2)
 						_hn.append(n)
-						_ht.append(tone)
 
 		var adj: Dictionary = {}
 		var vfaces: Dictionary = {}
+		var vf_ready: bool = false
 		for fi in F.size():
 			var fd2: Dictionary = F[fi]
 			var vs2: Array = fd2.get("v", [])
@@ -636,10 +648,6 @@ func load_mesh(path: String) -> Dictionary:
 					adj[key] = []
 				var lst: Array = adj[key]
 				lst.append(fi)
-				if not vfaces.has(a2):
-					vfaces[a2] = []
-				var vl: Array = vfaces[a2]
-				vl.append(fi)
 
 		for e in E:
 			if typeof(e) != TYPE_ARRAY:
@@ -662,15 +670,29 @@ func load_mesh(path: String) -> Dictionary:
 			var qb := Vector3i(int(round(B.x * WELD_MM)), int(round(B.y * WELD_MM)), int(round(B.z * WELD_MM)))
 			if qa == qb:
 				continue
-			var ka := "%d_%d_%d" % [qa.x, qa.y, qa.z]
-			var kb := "%d_%d_%d" % [qb.x, qb.y, qb.z]
-			var ekey := ka + "|" + kb
-			if ka > kb:
-				ekey = kb + "|" + ka
-			if seen_edges.has(ekey):
+			var lo: Vector3i = qa
+			var hi: Vector3i = qb
+			var swap: bool = false
+			if qa.x > qb.x:
+				swap = true
+			elif qa.x == qb.x:
+				if qa.y > qb.y:
+					swap = true
+				elif qa.y == qb.y and qa.z > qb.z:
+					swap = true
+			if swap:
+				lo = qb
+				hi = qa
+			var bucket: Dictionary
+			if seen.has(lo):
+				bucket = seen[lo]
+			else:
+				bucket = {}
+				seen[lo] = bucket
+			if bucket.has(hi):
 				dup += 1
 				continue
-			seen_edges[ekey] = true
+			bucket[hi] = true
 
 			ne += 1
 			var d: Vector3 = dv / dl
@@ -695,6 +717,16 @@ func load_mesh(path: String) -> Dictionary:
 					else:
 						N = n1
 			if N.length() < 0.5 and is_free:
+				if not vf_ready:
+					for fi3 in F.size():
+						var fd3: Dictionary = F[fi3]
+						for vv in fd3.get("v", []):
+							var iv: int = int(vv)
+							if not vfaces.has(iv):
+								vfaces[iv] = []
+							var vl: Array = vfaces[iv]
+							vl.append(fi3)
+					vf_ready = true
 				var mid0: Vector3 = (A + B) * 0.5
 				var tol: float = maxf(maxd * 0.0005, dl * 0.02)
 				var bd: float = 1e18
@@ -749,39 +781,11 @@ func load_mesh(path: String) -> Dictionary:
 	if _hp.is_empty() and _ea.is_empty():
 		res["why"] = "ни одной грани не собралось"
 		return res
+	if mn.x > mx.x:
+		mn = Vector3.ZERO
+		mx = Vector3.ONE
 	var _t_edges: int = Time.get_ticks_msec()
 
-	var n: int = _ea.size()
-	_lp.resize(n * 4)
-	_lc.resize(n * 4)
-	_li.resize(n * 6)
-	for i in n:
-		var up: Vector3 = _en[i] * LIFT
-		var lat: Vector3 = _en[i].cross(Vector3.UP) * 0.004
-		if lat.length() < 1e-6:
-			lat = Vector3.RIGHT * 0.004
-		var b: int = i * 4
-		_lp[b] = _ea[i] + up - lat
-		_lp[b + 1] = _ea[i] + up + lat
-		_lp[b + 2] = _eb[i] + up + lat
-		_lp[b + 3] = _eb[i] + up - lat
-		var c: Color = Color(1.0, 0.4, 0.5, 1.0)
-		_lc[b] = c
-		_lc[b + 1] = c
-		_lc[b + 2] = c
-		_lc[b + 3] = c
-		var q: int = i * 6
-		_li[q] = b
-		_li[q + 1] = b + 1
-		_li[q + 2] = b + 2
-		_li[q + 3] = b
-		_li[q + 4] = b + 2
-		_li[q + 5] = b + 3
-
-	_hc.resize(_ht.size())
-	_fc.resize(_fp.size())
-	_gc.resize(_gp.size())
-	_tc.resize(_tp.size())
 	_mat_h = ShaderMaterial.new()
 	_mat_h.shader = HULL_SHADER
 	_mat_f = ShaderMaterial.new()
@@ -793,7 +797,6 @@ func load_mesh(path: String) -> Dictionary:
 	_mat_l = _mk_mat(true)
 	_mat_gpu = ShaderMaterial.new()
 	_mat_gpu.shader = LINE_SHADER
-	_colors()
 	_push_hull()
 	_push_glow()
 	_push_gpu()
@@ -866,7 +869,7 @@ func load_mesh(path: String) -> Dictionary:
 	_mi.mesh = _mesh_static()
 	_apply_lines()
 	var _t_mesh: int = Time.get_ticks_msec()
-	print("[ВЕРФЬ] фазы мс · чтение+парс ", _t_read - _t0, " · грани+рёбра ", _t_edges - _t_read, " · меши+nav ", _t_mesh - _t_edges, " · нормалей из файла ", hit_n, "/", ne)
+	print("[ВЕРФЬ] фазы мс · чтение+парс ", _t_read - _t0, " · грани+рёбра ", _t_edges - _t_read, " · меши+nav ", _t_mesh - _t_edges)
 
 	res["ok"] = true
 	res["node"] = self
