@@ -1,4 +1,4 @@
-// verf glow v2 · em / glass / field
+// verf glow v3 · guide dimming
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, specular_disabled;
 
@@ -16,6 +16,7 @@ uniform float fog_span = 18.0;
 varying float v_fog;
 varying float v_dep;
 varying vec3 v_pw;
+varying float v_ny;
 
 float ch2l(float x) {
 	float lo = x / 12.92;
@@ -29,6 +30,7 @@ vec3 to_lin(vec3 c) {
 
 void vertex() {
 	v_pw = VERTEX;
+	v_ny = NORMAL.y;
 	float dist = length(CAMERA_POSITION_WORLD - VERTEX);
 	v_dep = clamp(dist / 18.0, 0.0, 1.0);
 	v_fog = 1.0 - cue * 0.6 * clamp(dist / max(fog_span, 1.0), 0.0, 1.0);
@@ -45,8 +47,10 @@ void fragment() {
 		col = mix(core_col, hot_col, 0.20 + 0.30 * w) * (body * v_fog * field_pow);
 		col += glow_col * (0.03 * v_fog);
 	} else {
-		col = mix(core_col, hot_col, 0.5) * (strength * v_fog);
-		col += glow_col * (0.2 * glow_amount * v_fog);
+		float lv = 1.0;
+		if (v_ny > 0.5 && v_pw.y < 0.05) { lv = 0.42; }
+		col = mix(core_col, hot_col, 0.5) * ((0.10 + 0.45 * lv) * v_fog);
+		col += glow_col * (0.2 * glow_amount * lv);
 	}
 	ALBEDO = to_lin(col);
 	ALPHA = 1.0;
