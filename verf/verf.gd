@@ -37,6 +37,14 @@ static var flat_mats: Array[StandardMaterial3D] = []
 static var _dress_hull: StandardMaterial3D = null
 static var _dress_line: StandardMaterial3D = null
 
+static func reset_runtime() -> void:
+	env = null
+	dress_root = null
+	neon_mats.clear()
+	flat_mats.clear()
+	_dress_hull = null
+	_dress_line = null
+
 static func ch(x: float) -> float:
 	if x <= 0.04045:
 		return x / 12.92
@@ -118,12 +126,12 @@ static func _push_neon(m: StandardMaterial3D) -> void:
 
 static func push_all() -> void:
 	for m in neon_mats:
-		if is_instance_valid(m):
+		if m != null and is_instance_valid(m):
 			_push_neon(m)
 	for m in flat_mats:
-		if is_instance_valid(m):
+		if m != null and is_instance_valid(m):
 			m.albedo_color = s2l(CORE.lerp(HOT, 0.5))
-	if env == null:
+	if env == null or not is_instance_valid(env):
 		return
 	env.background_color = BG
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
@@ -157,10 +165,14 @@ static func reset_params() -> void:
 
 static func all_meshes(root: Node) -> Array[MeshInstance3D]:
 	var out: Array[MeshInstance3D] = []
+	if root == null or not is_instance_valid(root):
+		return out
 	_collect(root, out)
 	return out
 
 static func _collect(n: Node, out: Array[MeshInstance3D]) -> void:
+	if n == null or not is_instance_valid(n):
+		return
 	if n is MeshInstance3D:
 		out.append(n as MeshInstance3D)
 	for c in n.get_children():
@@ -178,11 +190,15 @@ static func surface_faces(mesh: Mesh, si: int) -> PackedVector3Array:
 	return tmp.get_faces()
 
 static func dress(root: Node3D) -> Dictionary:
-	dress_root = root
-	if _dress_hull == null:
-		_dress_hull = plain(false)
-		_dress_line = plain(true)
 	var info := {"meshes": 0, "hull": 0, "neon": 0, "skip": 0}
+	if root == null or not is_instance_valid(root):
+		dress_root = null
+		return info
+	dress_root = root
+	if _dress_hull == null or not is_instance_valid(_dress_hull):
+		_dress_hull = plain(false)
+	if _dress_line == null or not is_instance_valid(_dress_line):
+		_dress_line = plain(true)
 	var shell := float(P["shell"])
 	var linec := scaled(CORE.lerp(HOT, 0.35), float(P["neon"]))
 	for mi in all_meshes(root):

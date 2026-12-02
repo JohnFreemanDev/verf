@@ -28,6 +28,10 @@ var _warned := false
 
 func _ready() -> void:
 	name = "Game"
+	Verf.reset_runtime()
+	VerfRoom.current = null
+	TripodLines.clear()
+
 	var vp := get_viewport()
 	vp.msaa_3d = Viewport.MSAA_DISABLED
 	vp.msaa_2d = Viewport.MSAA_DISABLED
@@ -190,7 +194,7 @@ func _input(event: InputEvent) -> void:
 			cam_dist = clampf(cam_dist * 1.1, 1.2, 12.0)
 
 func _physics_process(_delta: float) -> void:
-	if tripod == null:
+	if tripod == null or not is_instance_valid(tripod):
 		return
 	if tripod.global_position.y < _spawn.y - 8.0:
 		tripod.global_position = _spawn + Vector3(0, 0.1, 0)
@@ -202,7 +206,12 @@ func _physics_process(_delta: float) -> void:
 			push_warning("[ВЕРФЬ] трипод провалился — возвращён на спавн")
 	_focus = tripod.global_position + Vector3(0, tripod.h * 0.55, 0)
 	var dir := Vector3(sin(cam_yaw) * cos(cam_pitch), sin(cam_pitch), cos(cam_yaw) * cos(cam_pitch))
-	var space := get_world_3d().direct_space_state
+	var w := get_world_3d()
+	if w == null:
+		return
+	var space := w.direct_space_state
+	if space == null:
+		return
 	var q := PhysicsRayQueryParameters3D.create(_focus, _focus + dir * cam_dist)
 	q.exclude = [tripod.get_rid()]
 	var hit := space.intersect_ray(q)
@@ -210,6 +219,8 @@ func _physics_process(_delta: float) -> void:
 
 func _process(delta: float) -> void:
 	if tripod == null or cam == null:
+		return
+	if not is_instance_valid(tripod) or not is_instance_valid(cam):
 		return
 	if Verf.console_mode != _last_mode:
 		_last_mode = Verf.console_mode
