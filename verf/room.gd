@@ -8,7 +8,7 @@ const CELL: float = 0.6
 const TICK: float = 0.10
 const WELD_MM: float = 1000.0
 const FOG_REF: float = 18.0
-const VER: String = "room v15"
+const VER: String = "room v16"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 const HULL_SHADER: Shader = preload("res://verf/hull.gdshader")
 const GLOW_SHADER: Shader = preload("res://verf/glow.gdshader")
@@ -36,6 +36,10 @@ var _ht: PackedFloat32Array = PackedFloat32Array()
 var _hc: PackedColorArray = PackedColorArray()
 var _fp: PackedVector3Array = PackedVector3Array()
 var _fc: PackedColorArray = PackedColorArray()
+var _gp: PackedVector3Array = PackedVector3Array()
+var _gc: PackedColorArray = PackedColorArray()
+var _tp: PackedVector3Array = PackedVector3Array()
+var _tc: PackedColorArray = PackedColorArray()
 var _ea: PackedVector3Array = PackedVector3Array()
 var _eb: PackedVector3Array = PackedVector3Array()
 var _en: PackedVector3Array = PackedVector3Array()
@@ -46,6 +50,8 @@ var _li: PackedInt32Array = PackedInt32Array()
 
 var _mat_h: ShaderMaterial = null
 var _mat_f: ShaderMaterial = null
+var _mat_g: ShaderMaterial = null
+var _mat_t: ShaderMaterial = null
 var _mat_l: StandardMaterial3D = null
 var _mat_gpu: ShaderMaterial = null
 
@@ -188,6 +194,10 @@ func _colors() -> void:
 		_hc[i] = Color(1.0, 1.0, 1.0, clampf(_ht[i], 0.0, 0.96))
 	for i in _fp.size():
 		_fc[i] = Color(1.0, 1.0, 1.0, 1.0)
+	for i in _gp.size():
+		_gc[i] = Color(1.0, 1.0, 1.0, 1.0)
+	for i in _tp.size():
+		_tc[i] = Color(1.0, 1.0, 1.0, 1.0)
 
 func _focal_now(ss: float) -> float:
 	var vh: float = maxf(Verf.view_size.y * ss, 1.0)
@@ -204,18 +214,26 @@ func _push_hull() -> void:
 	_mat_h.set_shader_parameter("cue", clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0))
 	_mat_h.set_shader_parameter("fog_span", FOG_REF)
 
-func _push_glow() -> void:
-	if _mat_f == null:
+func _push_one_glow(m: ShaderMaterial, k: int) -> void:
+	if m == null:
 		return
 	var face: float = clampf(float(Verf.P.get("face", 0.55)), 0.0, 2.0)
 	var neon: float = clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0)
-	_mat_f.set_shader_parameter("core_col", _raw(Verf.CORE))
-	_mat_f.set_shader_parameter("hot_col", _raw(Verf.HOT))
-	_mat_f.set_shader_parameter("glow_col", _raw(Verf.GLOW))
-	_mat_f.set_shader_parameter("strength", face * neon / 1.15)
-	_mat_f.set_shader_parameter("glow_amount", clampf(float(Verf.P.get("glow", 0.68)), 0.0, 2.0))
-	_mat_f.set_shader_parameter("cue", clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0))
-	_mat_f.set_shader_parameter("fog_span", FOG_REF)
+	m.set_shader_parameter("kind", k)
+	m.set_shader_parameter("core_col", _raw(Verf.CORE))
+	m.set_shader_parameter("hot_col", _raw(Verf.HOT))
+	m.set_shader_parameter("glow_col", _raw(Verf.GLOW))
+	m.set_shader_parameter("strength", face * neon / 1.15)
+	m.set_shader_parameter("glow_amount", clampf(float(Verf.P.get("glow", 0.68)), 0.0, 2.0))
+	m.set_shader_parameter("glass_amount", clampf(float(Verf.P.get("glass", 0.45)), 0.0, 1.0))
+	m.set_shader_parameter("field_pow", clampf(float(Verf.P.get("field", 0.84)), 0.0, 2.0))
+	m.set_shader_parameter("cue", clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0))
+	m.set_shader_parameter("fog_span", FOG_REF)
+
+func _push_glow() -> void:
+	_push_one_glow(_mat_f, 0)
+	_push_one_glow(_mat_g, 1)
+	_push_one_glow(_mat_t, 2)
 
 func _push_gpu() -> void:
 	if _mat_gpu == null:
@@ -238,22 +256,22 @@ func _push_gpu() -> void:
 	_last_vs = Verf.view_size
 	_last_focal = focal
 
+func _add_surf(mesh: ArrayMesh, pos: PackedVector3Array, col: PackedColorArray, mat: Material) -> void:
+	if pos.is_empty() or mat == null:
+		return
+	var a: Array = []
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = pos
+	a[Mesh.ARRAY_COLOR] = col
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+	mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
+
 func _mesh_static() -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
-	if _hp.size() > 0:
-		var a: Array = []
-		a.resize(Mesh.ARRAY_MAX)
-		a[Mesh.ARRAY_VERTEX] = _hp
-		a[Mesh.ARRAY_COLOR] = _hc
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
-		mesh.surface_set_material(0, _mat_h)
-	if _fp.size() > 0:
-		var a2: Array = []
-		a2.resize(Mesh.ARRAY_MAX)
-		a2[Mesh.ARRAY_VERTEX] = _fp
-		a2[Mesh.ARRAY_COLOR] = _fc
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a2)
-		mesh.surface_set_material(mesh.get_surface_count() - 1, _mat_f)
+	_add_surf(mesh, _hp, _hc, _mat_h)
+	_add_surf(mesh, _fp, _fc, _mat_f)
+	_add_surf(mesh, _gp, _gc, _mat_g)
+	_add_surf(mesh, _tp, _tc, _mat_t)
 	return mesh
 
 func _mesh_lines() -> ArrayMesh:
@@ -486,6 +504,8 @@ func load_mesh(path: String) -> Dictionary:
 	_hp = PackedVector3Array()
 	_ht = PackedFloat32Array()
 	_fp = PackedVector3Array()
+	_gp = PackedVector3Array()
+	_tp = PackedVector3Array()
 	_ea = PackedVector3Array()
 	_eb = PackedVector3Array()
 	_en = PackedVector3Array()
@@ -556,8 +576,14 @@ func load_mesh(path: String) -> Dictionary:
 			var em: int = int(fd.get("em", 0))
 			var gl: int = int(fd.get("glass", 0))
 			var gt: int = int(fd.get("gate", 0))
-			var glow: bool = em != 0 or gl != 0 or gt != 0
-			if not glow:
+			var cls: int = 0
+			if gt != 0:
+				cls = 3
+			elif em != 0:
+				cls = 1
+			elif gl != 0:
+				cls = 2
+			if cls == 0:
 				if n.y > 0.85 and c.y > -0.03 and c.y < 0.06:
 					tiles.append(c)
 			var lam: float = clampf(n.dot(ld) * 0.5 + 0.5, 0.0, 1.0)
@@ -566,8 +592,12 @@ func load_mesh(path: String) -> Dictionary:
 				var tri: Array = [0, i, i + 1]
 				for kk in tri:
 					var q2: Vector3 = V[int(vs[int(kk)])]
-					if glow:
+					if cls == 1:
 						_fp.append(q2 + n * LIFT)
+					elif cls == 2:
+						_gp.append(q2 + n * LIFT)
+					elif cls == 3:
+						_tp.append(q2 + n * LIFT)
 					else:
 						_hp.append(q2)
 						_ht.append(tone)
@@ -716,10 +746,16 @@ func load_mesh(path: String) -> Dictionary:
 
 	_hc.resize(_ht.size())
 	_fc.resize(_fp.size())
+	_gc.resize(_gp.size())
+	_tc.resize(_tp.size())
 	_mat_h = ShaderMaterial.new()
 	_mat_h.shader = HULL_SHADER
 	_mat_f = ShaderMaterial.new()
 	_mat_f.shader = GLOW_SHADER
+	_mat_g = ShaderMaterial.new()
+	_mat_g.shader = GLOW_SHADER
+	_mat_t = ShaderMaterial.new()
+	_mat_t.shader = GLOW_SHADER
 	_mat_l = _mk_mat(true)
 	_mat_gpu = ShaderMaterial.new()
 	_mat_gpu.shader = LINE_SHADER
@@ -769,8 +805,9 @@ func load_mesh(path: String) -> Dictionary:
 				best = t
 		_spawn = Vector3(best.x, best.y, best.z)
 
-	_info = "%s · групп %d · частей %d · граней %d · рёбер %d (контур %d / деталь %d) · дублей %d · портов %d · клеток %d" % [
-		VER, _groups.size(), parts.size(), nf, ne, ns, ne - ns, dup, _ports.size(), _cells_w.size()]
+	_info = "%s · групп %d · частей %d · граней %d · рёбер %d (контур %d / деталь %d) · дублей %d · стекло %d · поле %d · портов %d · клеток %d" % [
+		VER, _groups.size(), parts.size(), nf, ne, ns, ne - ns, dup,
+		_gp.size() / 3, _tp.size() / 3, _ports.size(), _cells_w.size()]
 
 	name = "Room"
 	_mi = MeshInstance3D.new()
