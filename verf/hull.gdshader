@@ -1,6 +1,6 @@
-// verf hull v3 · fog + fresnel
+// verf hull v4 · world coords, view-depth fog
 shader_type spatial;
-render_mode unshaded, cull_disabled, specular_disabled, ambient_light_disabled, shadows_disabled;
+render_mode unshaded, cull_disabled, specular_disabled, ambient_light_disabled, shadows_disabled, world_vertex_coords;
 
 uniform vec3 core_col = vec3(1.0, 0.188, 0.275);
 uniform vec3 bg_col = vec3(0.027, 0.008, 0.035);
@@ -12,6 +12,7 @@ uniform float fog_span = 18.0;
 
 varying vec3 v_nw;
 varying vec3 v_pw;
+varying float v_z;
 
 float ch2l(float x) {
 	float lo = x / 12.92;
@@ -26,6 +27,7 @@ vec3 to_lin(vec3 c) {
 void vertex() {
 	v_nw = NORMAL;
 	v_pw = VERTEX;
+	v_z = max(-(VIEW_MATRIX * vec4(VERTEX, 1.0)).z, 0.05);
 }
 
 void fragment() {
@@ -42,7 +44,7 @@ void fragment() {
 	}
 	float fr = pow(1.0 - clamp(fd, 0.0, 1.0), 2.4);
 	float lam = clamp(dot(n, normalize(vec3(-0.42, 0.78, -0.46))) * 0.5 + 0.5, 0.0, 1.0);
-	float fog = 1.0 - cue * 0.6 * clamp(dist / max(fog_span, 1.0), 0.0, 1.0);
+	float fog = 1.0 - cue * 0.6 * clamp(v_z / max(fog_span, 1.0), 0.0, 1.0);
 	float tone = clamp((0.30 + 0.30 * lam + 0.20 * fr) * back * fog, 0.0, 0.96);
 	vec3 col = mix(bg_col, core_col, tone * (0.45 + 0.55 * shell));
 	col += glow_col * ((0.03 + 0.24 * fr) * glow_amount * fog);

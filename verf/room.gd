@@ -8,7 +8,7 @@ const CELL: float = 0.6
 const TICK: float = 0.10
 const WELD_MM: float = 1000.0
 const FOG_REF: float = 18.0
-const VER: String = "room v16"
+const VER: String = "room v17"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 const HULL_SHADER: Shader = preload("res://verf/hull.gdshader")
 const GLOW_SHADER: Shader = preload("res://verf/glow.gdshader")
@@ -70,7 +70,10 @@ static func from_json(path: String) -> Dictionary:
 
 static func stat() -> String:
 	if current != null and is_instance_valid(current):
-		return current._info + (" · линия GPU" if current._gpu else " · линия CPU")
+		var gl := 0.0
+		if Verf.env != null:
+			gl = Verf.env.glow_intensity if Verf.env.glow_enabled else 0.0
+		return current._info + (" · линия GPU" if current._gpu else " · линия CPU") + " · bloom %.2f" % gl
 	return "комната не собрана"
 
 static func px_now() -> float:
@@ -763,6 +766,13 @@ func load_mesh(path: String) -> Dictionary:
 	_push_hull()
 	_push_glow()
 	_push_gpu()
+
+	Verf.P["bloom"] = 0.0
+	Verf.push_all()
+	if Verf.env != null:
+		Verf.env.glow_enabled = false
+		Verf.env.glow_intensity = 0.0
+		print("[ВЕРФЬ] bloom принудительно выключен: enabled=", Verf.env.glow_enabled)
 
 	var nav: Array = j.get("nav", [])
 	for gi in _groups.size():
