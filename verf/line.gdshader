@@ -1,4 +1,4 @@
-// verf line v23 · generator color model
+// verf line v24 · gamma math, linear out
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -21,6 +21,16 @@ varying float v_real_px;
 varying float v_a;
 varying float v_halo;
 varying vec3 v_cc;
+
+float ch2l(float x) {
+	float lo = x / 12.92;
+	float hi = pow(max(x + 0.055, 0.0) / 1.055, 2.4);
+	return mix(lo, hi, step(0.04045, x));
+}
+
+vec3 to_lin(vec3 c) {
+	return vec3(ch2l(c.r), ch2l(c.g), ch2l(c.b));
+}
 
 void vertex() {
 	vec3 P = VERTEX;
@@ -86,7 +96,7 @@ void vertex() {
 	v_core_px = core_px;
 	v_side = side;
 	v_cc = mix(core_col, hot_col, (1.0 - dep) * 0.4);
-	v_a = 1.0 - cue * 0.8 * clamp(z / span, 0.0, 1.0);
+	v_a = (1.0 - cue * 0.8 * clamp(z / span, 0.0, 1.0)) * strength;
 	v_halo = glow_amount * 0.10;
 	if (kind > 0.5) { v_halo = glow_amount * 0.30; }
 	if (kind < 0.5) { v_a = v_a * inner; }
@@ -104,8 +114,8 @@ void fragment() {
 		float cov = clamp(v_core_px + 0.5 - s_px, 0.0, 1.0);
 		cov *= clamp(v_real_px / max(v_core_px, 0.35), 0.0, 1.0);
 		float h = pow(clamp(1.0 - abs(v_side), 0.0, 1.0), 2.0) * (1.0 - cov);
-		float e = strength * v_a;
-		ALBEDO = v_cc * (cov * e) + glow_col * (h * v_halo * e);
+		vec3 col = v_cc * (cov * v_a) + glow_col * (h * v_halo * v_a);
+		ALBEDO = to_lin(col);
 		ALPHA = 1.0;
 	}
 }
