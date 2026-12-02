@@ -9,7 +9,7 @@ const CELL: float = 0.6
 const TICK: float = 0.10
 const WELD_MM: float = 1000.0
 const FOG_REF: float = 18.0
-const VER: String = "room v19"
+const VER: String = "room v20"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 const HULL_SHADER: Shader = preload("res://verf/hull.gdshader")
 const GLOW_SHADER: Shader = preload("res://verf/glow.gdshader")
@@ -502,7 +502,9 @@ func tick_lines(cam: Camera3D, delta: float) -> void:
 func load_mesh(path: String) -> Dictionary:
 	var res: Dictionary = {"ok": false, "why": "", "node": null,
 		"faces": PackedVector3Array(), "spawn": Vector3.ZERO, "info": ""}
+	var _t0: int = Time.get_ticks_msec()
 	var j: Dictionary = _read(path)
+	var _t_read: int = Time.get_ticks_msec()
 	if j.is_empty():
 		res["why"] = "не читается " + path
 		return res
@@ -747,6 +749,7 @@ func load_mesh(path: String) -> Dictionary:
 	if _hp.is_empty() and _ea.is_empty():
 		res["why"] = "ни одной грани не собралось"
 		return res
+	var _t_edges: int = Time.get_ticks_msec()
 
 	var n: int = _ea.size()
 	_lp.resize(n * 4)
@@ -862,6 +865,8 @@ func load_mesh(path: String) -> Dictionary:
 	_upd = 0
 	_mi.mesh = _mesh_static()
 	_apply_lines()
+	var _t_mesh: int = Time.get_ticks_msec()
+	print("[ВЕРФЬ] фазы мс · чтение+парс ", _t_read - _t0, " · грани+рёбра ", _t_edges - _t_read, " · меши+nav ", _t_mesh - _t_edges, " · нормалей из файла ", hit_n, "/", ne)
 
 	res["ok"] = true
 	res["node"] = self
