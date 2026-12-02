@@ -8,8 +8,8 @@ const CELL: float = 0.6
 const TICK: float = 0.10
 const WELD_MM: float = 1000.0
 const FOG_REF: float = 18.0
-const VER: String = "room v24"
-const CACHE_VER: String = "c1"
+const VER: String = "room v26"
+const CACHE_VER: String = "c2"
 const CACHE_PATH: String = "user://verf_room_cache.res"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 const HULL_SHADER: Shader = preload("res://verf/hull.gdshader")
@@ -20,6 +20,7 @@ var _ml: MeshInstance3D = null
 var _ok: bool = false
 var _gpu: bool = true
 var _cpu_ready: bool = false
+var _msaa_done: bool = false
 var _spawn: Vector3 = Vector3.ZERO
 var _info: String = "комната не собрана"
 var _px: float = 0.0
@@ -49,6 +50,7 @@ var _es: PackedByteArray = PackedByteArray()
 var _lp: PackedVector3Array = PackedVector3Array()
 var _lc: PackedColorArray = PackedColorArray()
 var _li: PackedInt32Array = PackedInt32Array()
+var _surf_class: PackedByteArray = PackedByteArray()
 
 var _st_mesh: ArrayMesh = null
 var _ln_mesh: ArrayMesh = null
@@ -254,7 +256,6 @@ func _push_gpu() -> void:
 	_mat_gpu.set_shader_parameter("inner", clampf(float(Verf.P.get("inner", 0.59)), 0.0, 1.0))
 	_mat_gpu.set_shader_parameter("cue", clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0))
 	_mat_gpu.set_shader_parameter("fog_span", maxf(2.0, float(Verf.P.get("fog", 17.0))))
-	_mat_gpu.set_shader_parameter("strength", clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0))
 	_mat_gpu.set_shader_parameter("glow_amount", clampf(float(Verf.P.get("glow", 0.68)), 0.0, 2.0))
 	_mat_gpu.set_shader_parameter("core_col", _raw(Verf.CORE))
 	_mat_gpu.set_shader_parameter("hot_col", _raw(Verf.HOT))
@@ -279,7 +280,7 @@ func _make_mats() -> void:
 	_push_glow()
 	_push_gpu()
 
-func _add_surf(mesh: ArrayMesh, pos: PackedVector3Array, nrm: PackedVector3Array) -> void:
+func _add_surf(mesh: ArrayMesh, pos: PackedVector3Array, nrm: PackedVector3Array, cls: int) -> void:
 	if pos.is_empty():
 		return
 	var a: Array = []
@@ -288,29 +289,32 @@ func _add_surf(mesh: ArrayMesh, pos: PackedVector3Array, nrm: PackedVector3Array
 	if nrm.size() == pos.size():
 		a[Mesh.ARRAY_NORMAL] = nrm
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+	_surf_class.append(cls)
 
 func _build_static() -> ArrayMesh:
+	_surf_class = PackedByteArray()
 	var mesh: ArrayMesh = ArrayMesh.new()
-	_add_surf(mesh, _hp, _hn)
-	_add_surf(mesh, _fp, _fn)
-	_add_surf(mesh, _gp, _gn)
-	_add_surf(mesh, _tp, _tn)
+	_add_surf(mesh, _hp, _hn, 0)
+	_add_surf(mesh, _fp, _fn, 1)
+	_add_surf(mesh, _gp, _gn, 2)
+	_add_surf(mesh, _tp, _tn, 3)
 	return mesh
 
 func _bind_static(mesh: ArrayMesh) -> void:
 	if mesh == null:
 		return
-	var mats: Array = []
-	if not _hp.is_empty():
-		mats.append(_mat_h)
-	if not _fp.is_empty():
-		mats.append(_mat_f)
-	if not _gp.is_empty():
-		mats.append(_mat_g)
-	if not _tp.is_empty():
-		mats.append(_mat_t)
-	for i in mini(mats.size(), mesh.get_surface_count()):
-		mesh.surface_set_material(i, mats[i])
+	for i in mesh.get_surface_count():
+		var cls: int = 0
+		if i < _surf_class.size():
+			cls = int(_surf_class[i])
+		var m: Material = _mat_h
+		if cls == 1:
+			m = _mat_f
+		elif cls == 2:
+			m = _mat_g
+		elif cls == 3:
+			m = _mat_t
+		mesh.surface_set_material(i, m)
 
 func _build_gpu() -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
@@ -466,6 +470,11 @@ func tick_lines(cam: Camera3D, delta: float) -> void:
 		return
 	if not is_inside_tree():
 		return
+	if not _msaa_done:
+		_msaa_done = true
+		var vp := get_viewport()
+		if vp != null:
+			vp.msaa_3d = Viewport.MSAA_4X
 	if _gpu:
 		var ss: float = clampf(float(Verf.P.get("ss", 2.0)), 0.5, 3.0)
 		_px = clampf(float(Verf.P.get("width", 1.0)), 0.2, 6.0) * BASE_PX
@@ -620,6 +629,7 @@ func load_mesh(path: String) -> Dictionary:
 			_info = c.info
 			_st_mesh = c.mesh_static
 			_ln_mesh = c.mesh_lines
+			_surf_class = c.surf_class
 			_hp = _st_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] if _st_mesh.get_surface_count() > 0 else PackedVector3Array()
 			_cpu_ready = false
 			_mount(c.box_min, c.box_max, res)
@@ -962,9 +972,7 @@ func load_mesh(path: String) -> Dictionary:
 			if ca.size() < 2:
 				continue
 			_cells_w.append(xf2 * Vector3(float(ca[0]) * CELL, 0.0, float(ca[1]) * CELL))
-		for pv in nd.get("ports", []):
-			if typeof(pv) != TYPE_DICTIONARY:
-				continue
+		for pv in ports_src(nd):
 			var pd2: Dictionary = pv
 			_ports.append({
 				"gi": gi,
@@ -999,6 +1007,7 @@ func load_mesh(path: String) -> Dictionary:
 	cache.sig = sg
 	cache.mesh_static = _st_mesh
 	cache.mesh_lines = _ln_mesh
+	cache.surf_class = _surf_class
 	cache.ea = _ea
 	cache.eb = _eb
 	cache.en = _en
@@ -1017,3 +1026,10 @@ func load_mesh(path: String) -> Dictionary:
 	var _t_mesh: int = Time.get_ticks_msec()
 	print("[ВЕРФЬ] фазы мс · чтение+парс ", _t_read - _t0, " · грани+рёбра ", _t_edges - _t_read, " · меши+nav+кэш ", _t_mesh - _t_edges)
 	return res
+
+func ports_src(nd: Dictionary) -> Array:
+	var out: Array = []
+	for pv in nd.get("ports", []):
+		if typeof(pv) == TYPE_DICTIONARY:
+			out.append(pv)
+	return out

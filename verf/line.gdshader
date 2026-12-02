@@ -1,8 +1,9 @@
-// verf line v29 · max-composite core, additive halo
+// verf line v30 · additive gamma, surface-plane lateral
 shader_type spatial;
-render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, world_vertex_coords;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
+uniform float gamma_add = 1.0;
 uniform vec2 res = vec2(2560.0, 1440.0);
 uniform float width_px = 3.2;
 uniform float detail_k = 0.63;
@@ -61,11 +62,11 @@ void vertex() {
 	float fl = length(fwd);
 	if (fl > 1e-6) { fwd = fwd / fl; } else { fwd = vec3(0.0, 0.0, 1.0); }
 
-	vec3 lat = cross(d, to_cam);
-	float ll = length(lat);
-	if (ll < 1e-6) { lat = cross(d, vec3(0.0, 1.0, 0.0)); ll = length(lat); }
-	if (ll < 1e-6) { lat = cross(d, vec3(1.0, 0.0, 0.0)); ll = length(lat); }
-	if (ll > 1e-6) { lat = lat / ll; } else { lat = vec3(1.0, 0.0, 0.0); }
+	vec3 pv = cross(d, nrm);
+	float pl = length(pv);
+	if (pl < 1e-5) { pv = cross(d, vec3(0.0, 1.0, 0.0)); pl = length(pv); }
+	if (pl < 1e-5) { pv = cross(d, vec3(1.0, 0.0, 0.0)); pl = length(pv); }
+	if (pl > 1e-6) { pv = pv / pl; } else { pv = vec3(1.0, 0.0, 0.0); }
 
 	vec4 vp = VIEW_MATRIX * vec4(P, 1.0);
 	float z = max(-vp.z, 0.15);
@@ -85,7 +86,7 @@ void vertex() {
 
 	mat4 VP = PROJECTION_MATRIX * VIEW_MATRIX;
 	vec4 c0 = VP * vec4(P, 1.0);
-	vec4 c1 = VP * vec4(P + lat * 0.02, 1.0);
+	vec4 c1 = VP * vec4(P + pv * 0.02, 1.0);
 	vec4 e1 = VP * vec4(P + d * 0.02, 1.0);
 	float w0 = max(abs(c0.w), 1e-4);
 	float w1 = max(abs(c1.w), 1e-4);
@@ -95,7 +96,10 @@ void vertex() {
 	float dL = length(dr);
 	if (dL > 1e-4) { dr = dr / dL; } else { dr = vec2(1.0, 0.0); }
 	float den = abs(dot(sd, vec2(-dr.y, dr.x)));
-	float hw = clamp(quad_px / max(den, 1e-3), 0.00005, 0.06);
+	float lz = abs(dot(pv, fwd));
+	float kcap = 1.0;
+	if (lz > 1e-3) { kcap = 0.012 / lz; }
+	float hw = clamp(min(quad_px / max(den, 1e-3), kcap), 0.00005, 0.06);
 	if (debug_flat > 0.5) { hw = 0.02; }
 
 	v_real_px = hw * den;
@@ -107,24 +111,27 @@ void vertex() {
 	if (kind > 0.5) { v_halo = glow_amount * 0.30; }
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
 
-	VERTEX = P + lat * (side * hw) + nrm * 0.006;
+	VERTEX = P + pv * (side * hw) + nrm * 0.006;
 	NORMAL = nrm;
 }
 
 void fragment() {
-	vec3 dst = to_gam(texture(screen_tex, SCREEN_UV).rgb);
 	if (debug_flat > 0.5) {
-		ALBEDO = to_lin(vec3(0.0, 1.0, 0.0));
+		ALBEDO = vec3(0.0, 3.0, 0.0);
 		ALPHA = 1.0;
 	} else {
 		float s_px = abs(v_side) * v_real_px;
-		float aa = max(fwidth(s_px), 0.5);
+		float aa = max(fwidth(s_px), 0.35);
 		float cov = clamp((v_core_px + aa * 0.5 - s_px) / aa, 0.0, 1.0);
 		float h = pow(clamp(1.0 - abs(v_side), 0.0, 1.0), 2.0) * (1.0 - cov);
-		vec3 core_g = v_cc * (cov * v_a);
-		vec3 halo_g = glow_col * (h * v_halo * v_a);
-		vec3 out_g = max(dst, core_g) + halo_g;
-		ALBEDO = to_lin(out_g);
+		vec3 col = v_cc * (cov * v_a) + glow_col * (h * v_halo * v_a);
+		if (gamma_add > 0.5) {
+			vec3 dl = texture(screen_tex, SCREEN_UV).rgb;
+			vec3 dg = to_gam(dl);
+			ALBEDO = max(to_lin(dg + col) - dl, vec3(0.0));
+		} else {
+			ALBEDO = to_lin(col);
+		}
 		ALPHA = 1.0;
 	}
 }

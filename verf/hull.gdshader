@@ -1,4 +1,4 @@
-// verf hull v5 · normal guard
+// verf hull v7 · без отступа глубины
 shader_type spatial;
 render_mode unshaded, cull_disabled, specular_disabled, ambient_light_disabled, shadows_disabled, world_vertex_coords;
 
@@ -33,24 +33,14 @@ void vertex() {
 void fragment() {
 	vec3 n = v_nw;
 	float nl = length(n);
-	if (nl > 1e-4) {
-		n = n / nl;
-	} else {
-		n = vec3(0.0, 1.0, 0.0);
-	}
+	if (nl > 1e-4) { n = n / nl; } else { n = vec3(0.0, 1.0, 0.0); }
 	vec3 vd = CAMERA_POSITION_WORLD - v_pw;
 	float dist = length(vd);
 	vec3 vdir = vec3(0.0, 0.0, 1.0);
-	if (dist > 1e-5) {
-		vdir = vd / dist;
-	}
+	if (dist > 1e-5) { vdir = vd / dist; }
 	float fd = dot(n, vdir);
 	float back = 1.0;
-	if (fd < 0.0) {
-		n = -n;
-		fd = -fd;
-		back = 0.78;
-	}
+	if (fd < 0.0) { n = -n; fd = -fd; back = 0.78; }
 	fd = clamp(fd, 0.0, 1.0);
 	float fr = pow(1.0 - fd, 2.4);
 	float lam = clamp(dot(n, normalize(vec3(-0.42, 0.78, -0.46))) * 0.5 + 0.5, 0.0, 1.0);

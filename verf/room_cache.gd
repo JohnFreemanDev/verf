@@ -4,6 +4,7 @@ extends Resource
 @export var sig: String = ""
 @export var mesh_static: ArrayMesh
 @export var mesh_lines: ArrayMesh
+@export var surf_class: PackedByteArray
 @export var ea: PackedVector3Array
 @export var eb: PackedVector3Array
 @export var en: PackedVector3Array
