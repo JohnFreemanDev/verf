@@ -8,7 +8,7 @@ const CELL: float = 0.6
 const TICK: float = 0.10
 const WELD_MM: float = 1000.0
 const FOG_REF: float = 18.0
-const VER: String = "room v17"
+const VER: String = "room v18"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 const HULL_SHADER: Shader = preload("res://verf/hull.gdshader")
 const GLOW_SHADER: Shader = preload("res://verf/glow.gdshader")
@@ -32,13 +32,17 @@ var _last_vs: Vector2 = Vector2.ZERO
 var _last_focal: float = -1.0
 
 var _hp: PackedVector3Array = PackedVector3Array()
+var _hn: PackedVector3Array = PackedVector3Array()
 var _ht: PackedFloat32Array = PackedFloat32Array()
 var _hc: PackedColorArray = PackedColorArray()
 var _fp: PackedVector3Array = PackedVector3Array()
+var _fn: PackedVector3Array = PackedVector3Array()
 var _fc: PackedColorArray = PackedColorArray()
 var _gp: PackedVector3Array = PackedVector3Array()
+var _gn: PackedVector3Array = PackedVector3Array()
 var _gc: PackedColorArray = PackedColorArray()
 var _tp: PackedVector3Array = PackedVector3Array()
+var _tn: PackedVector3Array = PackedVector3Array()
 var _tc: PackedColorArray = PackedColorArray()
 var _ea: PackedVector3Array = PackedVector3Array()
 var _eb: PackedVector3Array = PackedVector3Array()
@@ -259,22 +263,24 @@ func _push_gpu() -> void:
 	_last_vs = Verf.view_size
 	_last_focal = focal
 
-func _add_surf(mesh: ArrayMesh, pos: PackedVector3Array, col: PackedColorArray, mat: Material) -> void:
+func _add_surf(mesh: ArrayMesh, pos: PackedVector3Array, nrm: PackedVector3Array, col: PackedColorArray, mat: Material) -> void:
 	if pos.is_empty() or mat == null:
 		return
 	var a: Array = []
 	a.resize(Mesh.ARRAY_MAX)
 	a[Mesh.ARRAY_VERTEX] = pos
 	a[Mesh.ARRAY_COLOR] = col
+	if nrm.size() == pos.size():
+		a[Mesh.ARRAY_NORMAL] = nrm
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
 	mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
 
 func _mesh_static() -> ArrayMesh:
 	var mesh: ArrayMesh = ArrayMesh.new()
-	_add_surf(mesh, _hp, _hc, _mat_h)
-	_add_surf(mesh, _fp, _fc, _mat_f)
-	_add_surf(mesh, _gp, _gc, _mat_g)
-	_add_surf(mesh, _tp, _tc, _mat_t)
+	_add_surf(mesh, _hp, _hn, _hc, _mat_h)
+	_add_surf(mesh, _fp, _fn, _fc, _mat_f)
+	_add_surf(mesh, _gp, _gn, _gc, _mat_g)
+	_add_surf(mesh, _tp, _tn, _tc, _mat_t)
 	return mesh
 
 func _mesh_lines() -> ArrayMesh:
@@ -505,10 +511,14 @@ func load_mesh(path: String) -> Dictionary:
 		return res
 
 	_hp = PackedVector3Array()
+	_hn = PackedVector3Array()
 	_ht = PackedFloat32Array()
 	_fp = PackedVector3Array()
+	_fn = PackedVector3Array()
 	_gp = PackedVector3Array()
+	_gn = PackedVector3Array()
 	_tp = PackedVector3Array()
+	_tn = PackedVector3Array()
 	_ea = PackedVector3Array()
 	_eb = PackedVector3Array()
 	_en = PackedVector3Array()
@@ -569,6 +579,7 @@ func load_mesh(path: String) -> Dictionary:
 				n = xf.basis * _v3(fd["n"])
 			if n.length() < 0.5:
 				n = _newell(vs, raw)
+			n = n.normalized()
 			var c: Vector3 = Vector3.ZERO
 			for i in vs:
 				c += V[int(i)]
@@ -597,12 +608,16 @@ func load_mesh(path: String) -> Dictionary:
 					var q2: Vector3 = V[int(vs[int(kk)])]
 					if cls == 1:
 						_fp.append(q2 + n * LIFT)
+						_fn.append(n)
 					elif cls == 2:
 						_gp.append(q2 + n * LIFT)
+						_gn.append(n)
 					elif cls == 3:
 						_tp.append(q2 + n * LIFT)
+						_tn.append(n)
 					else:
 						_hp.append(q2)
+						_hn.append(n)
 						_ht.append(tone)
 
 		var adj: Dictionary = {}
@@ -772,7 +787,6 @@ func load_mesh(path: String) -> Dictionary:
 	if Verf.env != null:
 		Verf.env.glow_enabled = false
 		Verf.env.glow_intensity = 0.0
-		print("[ВЕРФЬ] bloom принудительно выключен: enabled=", Verf.env.glow_enabled)
 
 	var nav: Array = j.get("nav", [])
 	for gi in _groups.size():
