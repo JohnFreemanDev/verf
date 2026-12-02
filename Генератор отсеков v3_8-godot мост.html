@@ -2518,7 +2518,7 @@ const sv=S.explode,mm=G.mech,rr=G.rot;
 if(BR.assembled){S.explode=0;G.mech=0;G.rot=0}
 const out=[];
 for(const P of PARTS){const T=xform(P);
-out.push({name:P.name,g:P.g||0,V:P.V.map(v=>T.p(v)),E:P.E,
+out.push({name:P.name,g:P.g||0,V:P.V.map(v=>T.p(v)),E:P.E,EN:brEdgeNormals(P).map(n=>n?T.n(n):null),
 F:P.F.map(f=>({v:f.v,n:T.n(f.n),em:!!f.em,glass:!!f.glass,gate:!!f.gate})),
 lights:P.lights.map(l=>({p:T.p(l.p),c:l.c,kind:l.kind||'main'}))})}
 S.explode=sv;G.mech=mm;G.rot=rr;
@@ -2813,7 +2813,7 @@ nav:NAVSEG.map(s=>({cells:s.cells.map(k=>k.split(',').map(Number)),
 ports:s.ports.map(p=>({d:p.d,center:p.center.map(brF4),n:p.n.map(brF4),
 U:p.fr.U.map(brF4),V:p.fr.V.map(brF4),bw:brF4(p.bw),bh:brF4(p.bh),kind:p.kind}))})),
 parts:d.parts.map(P=>({name:P.name,g:P.g,V:P.V.map(v=>v.map(brF4)),
-E:P.E.map(e=>[e[0],e[1],e[2]]),
+E:P.E.map((e,i)=>[e[0],e[1],e[2],P.EN&&P.EN[i]?P.EN[i].map(brF4):null]),
 F:P.F.map(f=>({v:f.v,n:f.n.map(brF4),em:f.em?1:0,glass:f.glass?1:0,gate:f.gate?1:0}))}))},null,1)}
 function brExport(kind){
 if(!genes||!PARTS.length){toast('НЕТ ОТСЕКА','bad');return}

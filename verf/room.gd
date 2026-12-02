@@ -8,7 +8,7 @@ const CELL: float = 0.6
 const TICK: float = 0.10
 const WELD_MM: float = 1000.0
 const FOG_REF: float = 18.0
-const VER: String = "room v18"
+const VER: String = "room v19"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 const HULL_SHADER: Shader = preload("res://verf/hull.gdshader")
 const GLOW_SHADER: Shader = preload("res://verf/glow.gdshader")
@@ -533,10 +533,9 @@ func load_mesh(path: String) -> Dictionary:
 	var mx: Vector3 = Vector3(-1e18, -1e18, -1e18)
 	for p in parts:
 		var pd: Dictionary = p
-		var xf0 := _group_xf(int(pd.get("g", 0)))
 		var raw0: Array = pd.get("V", [])
 		for a in raw0:
-			var q: Vector3 = xf0 * _v3(a)
+			var q: Vector3 = _v3(a)
 			mn.x = minf(mn.x, q.x)
 			mn.y = minf(mn.y, q.y)
 			mn.z = minf(mn.z, q.z)
@@ -551,15 +550,15 @@ func load_mesh(path: String) -> Dictionary:
 	var ne: int = 0
 	var ns: int = 0
 	var dup: int = 0
+	var hit_n: int = 0
 	var seen_edges: Dictionary = {}
 
 	for p in parts:
 		var pd: Dictionary = p
-		var xf := _group_xf(int(pd.get("g", 0)))
 		var raw: Array = pd.get("V", [])
 		var V: Array[Vector3] = []
 		for a in raw:
-			V.append(xf * _v3(a))
+			V.append(_v3(a))
 		if V.is_empty():
 			continue
 		var F: Array = pd.get("F", [])
@@ -576,7 +575,7 @@ func load_mesh(path: String) -> Dictionary:
 				continue
 			var n: Vector3 = Vector3.ZERO
 			if fd.has("n"):
-				n = xf.basis * _v3(fd["n"])
+				n = _v3(fd["n"])
 			if n.length() < 0.5:
 				n = _newell(vs, raw)
 			n = n.normalized()
@@ -621,6 +620,7 @@ func load_mesh(path: String) -> Dictionary:
 						_ht.append(tone)
 
 		var adj: Dictionary = {}
+		var vfaces: Dictionary = {}
 		for fi in F.size():
 			var fd2: Dictionary = F[fi]
 			var vs2: Array = fd2.get("v", [])
@@ -633,6 +633,10 @@ func load_mesh(path: String) -> Dictionary:
 					adj[key] = []
 				var lst: Array = adj[key]
 				lst.append(fi)
+				if not vfaces.has(a2):
+					vfaces[a2] = []
+				var vl: Array = vfaces[a2]
+				vl.append(fi)
 
 		for e in E:
 			if typeof(e) != TYPE_ARRAY:
@@ -671,9 +675,10 @@ func load_mesh(path: String) -> Dictionary:
 			if ea.size() > 2:
 				is_free = int(ea[2]) != 0
 			var N: Vector3 = Vector3.ZERO
-			if ea.size() > 3:
-				if typeof(ea[3]) == TYPE_ARRAY:
-					N = xf.basis * _v3(ea[3])
+			if ea.size() > 3 and typeof(ea[3]) == TYPE_ARRAY:
+				N = _v3(ea[3])
+				if N.length() > 0.5:
+					hit_n += 1
 			var key2: int = mini(ai, bi) * 1000000 + maxi(ai, bi)
 			var fs: Array = adj.get(key2, [])
 			if N.length() < 0.5:
@@ -690,8 +695,15 @@ func load_mesh(path: String) -> Dictionary:
 				var mid0: Vector3 = (A + B) * 0.5
 				var tol: float = maxf(maxd * 0.0005, dl * 0.02)
 				var bd: float = 1e18
-				var lim: int = mini(F.size(), 160)
-				for fi2 in lim:
+				var cand: Array = []
+				if vfaces.has(ai):
+					cand.append_array(vfaces[ai])
+				if vfaces.has(bi):
+					cand.append_array(vfaces[bi])
+				for cv in cand:
+					var fi2: int = int(cv)
+					if fi2 >= FN.size():
+						continue
 					var nn2: Vector3 = FN[fi2]
 					var cc0: Vector3 = FC[fi2]
 					if absf(nn2.dot(A - cc0)) > tol:
@@ -829,8 +841,8 @@ func load_mesh(path: String) -> Dictionary:
 				best = t
 		_spawn = Vector3(best.x, best.y, best.z)
 
-	_info = "%s · групп %d · частей %d · граней %d · рёбер %d (контур %d / деталь %d) · дублей %d · стекло %d · поле %d · портов %d · клеток %d" % [
-		VER, _groups.size(), parts.size(), nf, ne, ns, ne - ns, dup,
+	_info = "%s · групп %d · частей %d · граней %d · рёбер %d (контур %d / деталь %d) · нормалей из файла %d · дублей %d · стекло %d · поле %d · портов %d · клеток %d" % [
+		VER, _groups.size(), parts.size(), nf, ne, ns, ne - ns, hit_n, dup,
 		_gp.size() / 3, _tp.size() / 3, _ports.size(), _cells_w.size()]
 
 	name = "Room"
