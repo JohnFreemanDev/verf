@@ -7,8 +7,9 @@ const DETAIL_K: float = 0.63
 const CELL: float = 0.6
 const TICK: float = 0.10
 const WELD_MM: float = 1000.0
-const VER: String = "room v13"
+const VER: String = "room v14"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
+const HULL_SHADER: Shader = preload("res://verf/hull.gdshader")
 
 var _mi: MeshInstance3D = null
 var _ml: MeshInstance3D = null
@@ -41,7 +42,7 @@ var _lp: PackedVector3Array = PackedVector3Array()
 var _lc: PackedColorArray = PackedColorArray()
 var _li: PackedInt32Array = PackedInt32Array()
 
-var _mat_h: StandardMaterial3D = null
+var _mat_h: ShaderMaterial = null
 var _mat_f: StandardMaterial3D = null
 var _mat_l: StandardMaterial3D = null
 var _mat_gpu: ShaderMaterial = null
@@ -126,6 +127,9 @@ func _scaled(c: Color, k: float) -> Color:
 	var l: Color = _s2l(c)
 	return Color(l.r * k, l.g * k, l.b * k, 1.0)
 
+func _raw(c: Color) -> Vector3:
+	return Vector3(c.r, c.g, c.b)
+
 func _lin(c: Color) -> Vector3:
 	var l: Color = _s2l(c)
 	return Vector3(l.r, l.g, l.b)
@@ -178,15 +182,10 @@ func _newell(vs: Array, V: Array) -> Vector3:
 	return n.normalized()
 
 func _colors() -> void:
-	var shell: float = clampf(float(Verf.P.get("shell", 0.8)), 0.05, 1.0)
 	var neon: float = clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0)
 	var facek: float = clampf(float(Verf.P.get("face", 0.55)), 0.0, 2.0)
-	var f: float = 0.45 + 0.55 * shell
-	var bg: Color = Verf.BG
-	var core: Color = Verf.CORE
 	for i in _ht.size():
-		var t: float = clampf(_ht[i] * f, 0.0, 0.96)
-		_hc[i] = _s2l(bg.lerp(core, t))
+		_hc[i] = Color(1.0, 1.0, 1.0, clampf(_ht[i], 0.0, 0.96))
 	var fc: Color = _scaled(Verf.CORE.lerp(Verf.HOT, 0.5), neon * facek)
 	for i in _fp.size():
 		_fc[i] = fc
@@ -195,6 +194,15 @@ func _focal_now(ss: float) -> float:
 	var vh: float = maxf(Verf.view_size.y * ss, 1.0)
 	return vh / (2.0 * tan(deg_to_rad(70.0) * 0.5))
 
+func _push_hull() -> void:
+	if _mat_h == null:
+		return
+	_mat_h.set_shader_parameter("core_col", _raw(Verf.CORE))
+	_mat_h.set_shader_parameter("bg_col", _raw(Verf.BG))
+	_mat_h.set_shader_parameter("glow_col", _raw(Verf.GLOW))
+	_mat_h.set_shader_parameter("glow_amount", clampf(float(Verf.P.get("glow", 0.68)), 0.0, 2.0))
+	_mat_h.set_shader_parameter("shell", clampf(float(Verf.P.get("shell", 0.8)), 0.05, 1.0))
+
 func _push_gpu() -> void:
 	if _mat_gpu == null:
 		return
@@ -202,14 +210,16 @@ func _push_gpu() -> void:
 	var wpx: float = clampf(float(Verf.P.get("width", 1.0)), 0.2, 6.0) * BASE_PX
 	var focal: float = _focal_now(ss)
 	_mat_gpu.set_shader_parameter("res", Verf.view_size * ss)
-	_mat_gpu.set_shader_parameter("focal_px", focal)
 	_mat_gpu.set_shader_parameter("width_px", wpx * ss)
 	_mat_gpu.set_shader_parameter("detail_k", DETAIL_K)
 	_mat_gpu.set_shader_parameter("inner", clampf(float(Verf.P.get("inner", 0.59)), 0.0, 1.0))
 	_mat_gpu.set_shader_parameter("cue", clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0))
 	_mat_gpu.set_shader_parameter("fog_span", maxf(2.0, float(Verf.P.get("fog", 17.0))))
 	_mat_gpu.set_shader_parameter("strength", clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0))
-	_mat_gpu.set_shader_parameter("line_col", _lin(Verf.CORE.lerp(Verf.HOT, 0.35)))
+	_mat_gpu.set_shader_parameter("glow_amount", clampf(float(Verf.P.get("glow", 0.68)), 0.0, 2.0))
+	_mat_gpu.set_shader_parameter("core_col", _raw(Verf.CORE))
+	_mat_gpu.set_shader_parameter("hot_col", _raw(Verf.HOT))
+	_mat_gpu.set_shader_parameter("glow_col", _raw(Verf.GLOW))
 	_last_ss = ss
 	_last_vs = Verf.view_size
 	_last_focal = focal
@@ -327,6 +337,7 @@ func rebuild() -> void:
 	if _mi == null or not is_instance_valid(_mi):
 		return
 	_colors()
+	_push_hull()
 	_force = true
 	_mi.mesh = _mesh_static()
 	_clear_overrides(_mi)
@@ -352,7 +363,6 @@ func tick_lines(cam: Camera3D, delta: float) -> void:
 				_last_vs = Verf.view_size
 				_last_focal = focal
 				_mat_gpu.set_shader_parameter("res", Verf.view_size * ss)
-				_mat_gpu.set_shader_parameter("focal_px", focal)
 				_mat_gpu.set_shader_parameter("width_px", _px * ss)
 		return
 	_acc += delta
@@ -691,12 +701,14 @@ func load_mesh(path: String) -> Dictionary:
 
 	_hc.resize(_ht.size())
 	_fc.resize(_fp.size())
-	_mat_h = _mk_mat(false)
+	_mat_h = ShaderMaterial.new()
+	_mat_h.shader = HULL_SHADER
 	_mat_f = _mk_mat(true)
 	_mat_l = _mk_mat(true)
 	_mat_gpu = ShaderMaterial.new()
 	_mat_gpu.shader = LINE_SHADER
 	_colors()
+	_push_hull()
 	_push_gpu()
 
 	var nav: Array = j.get("nav", [])
