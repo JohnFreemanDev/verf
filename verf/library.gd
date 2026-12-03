@@ -69,11 +69,15 @@ static func load_lib(path: String = LIB_PATH) -> Dictionary:
 			e["seed"] = sd
 		var p := path_for(sd)
 		var body := JSON.stringify(d)
-		var o := FileAccess.open(p, FileAccess.WRITE)
-		if o != null:
-			o.store_string(body)
-			o.close()
-			wrote += 1
+		var need := true
+		if FileAccess.file_exists(p):
+			need = FileAccess.get_md5(p) != body.md5_text()
+		if need:
+			var o := FileAccess.open(p, FileAccess.WRITE)
+			if o != null:
+				o.store_string(body)
+				o.close()
+				wrote += 1
 		e["path"] = p
 		if int(e["cells"]) == 0:
 			nonav += 1

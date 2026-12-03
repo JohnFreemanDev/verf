@@ -7,6 +7,8 @@ const SNAP_RADIUS: float = 3.2
 const DRAG_PX: float = 6.0
 const PICK_R: float = 0.45
 const CACHE_FILE: String = "user://verf_room_cache.res"
+const CACHE_DIR: String = "user://verf_room_cache"
+const SPARE_MAX: int = 6
 const FIT_TOL: float = 0.3
 const MODE_NAMES: Array = ["ПАНЦИРЬ", "ТЕЛО", "КАРКАС"]
 const HELP: String = "ЛКМ — поставить / выбрать · тяни — обзор · ПКМ — панорама\nколесо — масштаб · 1 2 3 — изо / фас / план\nM — режим · G — сетка · C — клетки · V — внутрь\nD — отстыковка: возьми отсек ЛКМ и тяни · R — поворот\nQ — отмена / вернуть · X — удалить · F — к выбранному\nCtrl+Z — отменить · H — вписать всё · Ctrl+S — сохранить\nTAB — панель · Esc — меню"
@@ -22,6 +24,8 @@ var focus: Vector3 = Vector3()
 var layout: VerfLayout
 var placed: Array = []
 var _uid: int = 0
+var _spare: Dictionary = {}
+var _slot_seed: String = ""
 var room_sockets: Array = []
 var room_cells: PackedVector3Array = PackedVector3Array()
 var _undo: Array = []
@@ -147,6 +151,7 @@ func _ready() -> void:
 	add_child(_ghost_mi)
 
 	layout = VerfLayout.new()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CACHE_DIR))
 
 	var lib := VerfLibrary.load_lib()
 	if not bool(lib["ok"]):
@@ -521,18 +526,35 @@ func _carry_restore() -> void:
 		return
 	var sd := String(_carry["seed"])
 	var xf: Transform3D = _carry["xf"]
+	var rec := _reuse_carried(xf)
 	_carry = {}
 	ghost_live = false
 	ghost_seed = ""
 	ghost_snap = ""
 	detach_arm = false
-	if not _spawn(sd, xf).is_empty():
+	if rec.is_empty():
+		rec = _spawn(sd, xf)
+	if not rec.is_empty():
 		_pop_undo("detach", sd)
 		_reindex()
 		_build_grid()
 		_build_overlay()
 		_apply_view()
 		_toast("возвращён на место · " + sd, 0)
+
+func _reuse_carried(xf: Transform3D) -> Dictionary:
+	if not _carry.has("rec"):
+		return {}
+	var p: Dictionary = _carry["rec"]
+	if p.is_empty():
+		return {}
+	var n: Node = p["node"]
+	if not is_instance_valid(n):
+		return {}
+	_refresh_rec(p, xf)
+	n.visible = true
+	placed.append(p)
+	return p
 
 func _detach_toggle() -> void:
 	if nav_on:
@@ -565,7 +587,10 @@ func _detach_rec(p: Dictionary) -> bool:
 		_toast("семя " + sd + " не найдено в библиотеке", 2)
 		return false
 	_push_undo("detach", {"seed": sd, "xf": xf})
-	_drop(p)
+	var i := placed.find(p)
+	if i >= 0:
+		placed.remove_at(i)
+	n.visible = false
 	sel_uid = -1
 	hover_uid = -1
 	_reindex()
@@ -583,7 +608,7 @@ func _detach_rec(p: Dictionary) -> bool:
 	ghost_snap = ""
 	ghost_ok = true
 	ghost_live = true
-	_carry = {"seed": sd, "xf": xf}
+	_carry = {"seed": sd, "xf": xf, "rec": p}
 	_refresh()
 	_toast("взял " + sd + " · тяни и отпусти · Q — вернуть", 1)
 	return true
@@ -699,7 +724,9 @@ func _place() -> void:
 	var snap_desc := ghost_snap
 	var moved := not _carry.is_empty()
 	var from_xf: Transform3D = _carry["xf"] if moved else Transform3D()
-	var rec := _spawn(sd, ghost_xf)
+	var rec := _reuse_carried(ghost_xf) if moved else {}
+	if rec.is_empty():
+		rec = _spawn(sd, ghost_xf)
 	if rec.is_empty():
 		return
 	if moved:
@@ -720,9 +747,49 @@ func _place() -> void:
 	var act := "переставлен " if moved else "поставлен "
 	_toast(act + sd + (" · стык " + snap_desc if snap_desc != "" else " · свободно"), 1)
 
-func _drop_cache_file() -> void:
+func _copy_file(from: String, to: String) -> bool:
+	if not FileAccess.file_exists(from):
+		return false
+	var fi := FileAccess.open(from, FileAccess.READ)
+	if fi == null:
+		return false
+	var bytes := fi.get_buffer(fi.get_length())
+	fi.close()
+	var fo := FileAccess.open(to, FileAccess.WRITE)
+	if fo == null:
+		return false
+	fo.store_buffer(bytes)
+	fo.close()
+	return true
+
+func _cache_slot(sd: String) -> String:
+	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
+	var p := String(e.get("path", sd))
+	return CACHE_DIR + "/" + p.md5_text() + ".res"
+
+func _cache_prepare(sd: String) -> void:
+	if _slot_seed == sd:
+		return
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CACHE_DIR))
+	if _copy_file(_cache_slot(sd), CACHE_FILE):
+		_slot_seed = sd
+	else:
+		if FileAccess.file_exists(CACHE_FILE):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(CACHE_FILE))
+		_slot_seed = ""
+
+func _cache_store(sd: String) -> void:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CACHE_DIR))
+	if _copy_file(CACHE_FILE, _cache_slot(sd)):
+		_slot_seed = sd
+
+func _cache_drop(sd: String) -> void:
+	var p := _cache_slot(sd)
+	if FileAccess.file_exists(p):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
 	if FileAccess.file_exists(CACHE_FILE):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(CACHE_FILE))
+	_slot_seed = ""
 
 func _node_aabb(inst: Node) -> AABB:
 	var mi: Node = inst.get("_mi")
@@ -737,15 +804,74 @@ func _fits(a: AABB, mn: Vector3, mx: Vector3) -> bool:
 		return false
 	return a.position.distance_to(mn) <= FIT_TOL and a.end.distance_to(mx) <= FIT_TOL
 
+func _refresh_rec(p: Dictionary, xf: Transform3D) -> void:
+	var n: Node = p["node"]
+	if not is_instance_valid(n):
+		return
+	(n as Node3D).transform = xf
+	var e: Dictionary = VerfLibrary.by_seed.get(String(p["seed"]), {})
+	var cells := PackedVector3Array()
+	for c in (n as VerfRoom).cells_world():
+		cells.append(xf * c)
+	if cells.is_empty():
+		cells = VerfLayout.cells_xf(VerfLibrary.cells_of(e), xf)
+	p["cells"] = cells
+	var src: Array = (n as VerfRoom).sockets()
+	if src.is_empty():
+		src = VerfLibrary.sockets_of(e)
+	var socks: Array = []
+	for s in src:
+		var d: Dictionary = s.duplicate()
+		d["center"] = xf * s["center"]
+		d["n"] = (xf.basis * s["n"]).normalized()
+		d["u"] = (xf.basis * s["u"]).normalized()
+		d["v"] = (xf.basis * s["v"]).normalized()
+		socks.append(d)
+	p["sockets"] = socks
+
+func _spare_trim() -> void:
+	var total := 0
+	for k in _spare:
+		total += (_spare[k] as Array).size()
+	while total > SPARE_MAX:
+		var took := false
+		for k in _spare:
+			var arr: Array = _spare[k]
+			if arr.size() > 0:
+				_free_node(arr.pop_front())
+				_spare[k] = arr
+				total -= 1
+				took = true
+				break
+		if not took:
+			break
+
+func _free_node(p: Dictionary) -> void:
+	var n: Node = p["node"]
+	if is_instance_valid(n):
+		if n.get_parent() == self:
+			remove_child(n)
+		n.queue_free()
+
 func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
 	if e.is_empty():
 		_toast("семени " + sd + " нет в библиотеке", 2)
 		return {}
+	var pool: Array = _spare.get(sd, [])
+	while pool.size() > 0:
+		var p: Dictionary = pool.pop_back()
+		_spare[sd] = pool
+		var pn: Node = p["node"]
+		if is_instance_valid(pn):
+			_refresh_rec(p, xf)
+			pn.visible = true
+			placed.append(p)
+			return p
 	var wmin: Vector3 = e["bmin"]
 	var wmax: Vector3 = e["bmax"]
 	var path := String(e["path"])
-	_drop_cache_file()
+	_cache_prepare(sd)
 	var inst := VerfRoom.new()
 	var r := inst.load_mesh(path)
 	if not bool(r["ok"]):
@@ -757,7 +883,7 @@ func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 		_toast("меш не тот у " + sd + ": габарит %s вместо %s — пересобираю" % [
 			_fmt_box(box), _fmt_want(wmin, wmax)], 2)
 		inst.queue_free()
-		_drop_cache_file()
+		_cache_drop(sd)
 		inst = VerfRoom.new()
 		r = inst.load_mesh(path)
 		if not bool(r["ok"]):
@@ -769,6 +895,7 @@ func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 				_fmt_box(box), _fmt_want(wmin, wmax)], 2)
 			inst.queue_free()
 			return {}
+	_cache_store(sd)
 	var cells := PackedVector3Array()
 	for c in inst.cells_world():
 		cells.append(xf * c)
@@ -812,10 +939,16 @@ func _drop(p: Dictionary) -> void:
 	if i >= 0:
 		placed.remove_at(i)
 	var n: Node = p["node"]
-	if is_instance_valid(n):
-		if n.get_parent() == self:
-			remove_child(n)
-		n.queue_free()
+	if not is_instance_valid(n):
+		return
+	n.visible = false
+	var sd := String(p["seed"])
+	var arr: Array = _spare.get(sd, [])
+	arr.append(p)
+	while arr.size() > 2:
+		_free_node(arr.pop_front())
+	_spare[sd] = arr
+	_spare_trim()
 
 func _reindex() -> void:
 	room_sockets = []
