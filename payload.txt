@@ -7,7 +7,7 @@ const CELL: float = 0.6
 const SNAP_RADIUS: float = 3.2
 const DRAG_PX: float = 6.0
 const MODE_NAMES: Array = ["ПАНЦИРЬ", "ТЕЛО", "КАРКАС"]
-const HELP: String = "ЛКМ — поставить / выбрать · тяни — обзор · ПКМ — панорама\nколесо — масштаб · 1 2 3 — изо / фас / план\nM — режим · G — сетка · C — клетки · V — внутрь\nR — поворот · Q — отмена · X — удалить\nF — к выбранному · H — вписать всё · Ctrl+S — сохранить\nTAB — панель · Esc — меню"
+const HELP: String = "ЛКМ — поставить / выбрать · тяни — обзор · ПКМ — панорама\nколесо — масштаб · 1 2 3 — изо / фас / план\nM — режим · G — сетка · C — клетки · V — внутрь\nD — отстыковать и нести · R — поворот · Q — отмена / вернуть\nX — удалить · F — к выбранному · H — вписать всё\nCtrl+S — сохранить · TAB — панель · Esc — меню"
 
 var boot_error: String = ""
 
@@ -36,6 +36,7 @@ var ghost_live: bool = false
 var sel: int = -1
 var cursor: Vector3 = Vector3()
 var has_cursor: bool = false
+var _carry: Dictionary = {}
 
 var mode_ix: int = 0
 var grid_on: bool = true
@@ -184,7 +185,7 @@ func _hud_tick() -> void:
 	if nav_on:
 		s += " · ВНУТРИ"
 	elif ghost_live:
-		s += " · ПРИЗРАК " + ghost_seed
+		s += (" · НЕСУ " if not _carry.is_empty() else " · ПРИЗРАК ") + ghost_seed
 		s += (" · СТЫК " + ghost_snap) if ghost_snap != "" else " · СВОБОДНО"
 		if not ghost_ok:
 			s += " · ПЕРЕСЕЧЕНИЕ"
@@ -195,8 +196,12 @@ func _hud_tick() -> void:
 		return
 	if nav_on:
 		_hud2.text = "X %.1f  Z %.1f  ·  %.1f м/с  ·  отсек %d  ·  V — выйти" % [nav_pos.x, nav_pos.z, nav_spd, nav_zone + 1]
+	elif not _carry.is_empty():
+		_hud2.text = "ЛКМ — поставить на новое место · R — повернуть · Q — вернуть обратно"
 	elif ghost_live:
 		_hud2.text = "ЛКМ — поставить · R — повернуть · Q — снять призрак"
+	elif sel >= 0:
+		_hud2.text = "D — отстыковать и нести · X — удалить · F — камера к отсеку"
 	else:
 		_hud2.text = "ЛКМ — выбрать · тяни — обзор · ПКМ — панорама · V — войти внутрь"
 
@@ -233,6 +238,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		match kk.physical_keycode:
 			KEY_V:
 				_nav_toggle()
+				get_viewport().set_input_as_handled()
+				return
+			KEY_D:
+				_detach()
 				get_viewport().set_input_as_handled()
 				return
 			KEY_M:
@@ -346,10 +355,76 @@ func _click() -> void:
 				best = i
 	sel = best
 	if best >= 0:
-		_toast("выбран " + String(layout.items[best]["seed"]), 0)
+		_toast("выбран " + String(layout.items[best]["seed"]) + " · D — нести", 0)
 	_refresh()
 
+func _carry_restore() -> void:
+	if _carry.is_empty():
+		return
+	var sd := String(_carry["seed"])
+	var xf: Transform3D = _carry["xf"]
+	_carry = {}
+	ghost_live = false
+	ghost_seed = ""
+	ghost_snap = ""
+	if _spawn(sd, xf, false):
+		_reindex()
+		_build_grid()
+		_build_overlay()
+		_apply_view()
+		_toast("возвращён на место · " + sd, 0)
+
+func _detach() -> void:
+	if nav_on:
+		_toast("сначала выйди наружу · V", 2)
+		return
+	if not _carry.is_empty():
+		_toast("уже несёшь " + String(_carry["seed"]) + " · ЛКМ или Q", 2)
+		return
+	if ghost_live:
+		_toast("сначала поставь или сними призрак · Q", 2)
+		return
+	if sel < 0 or sel >= rooms.size():
+		_toast("выбери отсек — потом D", 2)
+		return
+	var sd := String(layout.items[sel]["seed"])
+	var xf := VerfLayout.xf_of(layout.items[sel])
+	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
+	if e.is_empty():
+		_toast("семя " + sd + " не найдено в библиотеке", 2)
+		return
+	var inst: Node = rooms[sel]
+	rooms.remove_at(sel)
+	layout.remove_at(sel)
+	if is_instance_valid(inst):
+		inst.queue_free()
+	sel = -1
+	_reindex()
+	_build_grid()
+	_build_overlay()
+	ghost_seed = sd
+	ghost_entry = e
+	ghost_sockets = VerfLibrary.sockets_of(e)
+	ghost_cells = VerfLibrary.cells_of(e)
+	ghost_center = VerfLibrary.center_of(e)
+	ghost_rot = xf.basis.get_euler().y
+	ghost_xf = xf
+	ghost_snap = ""
+	ghost_ok = true
+	ghost_live = true
+	_carry = {"seed": sd, "xf": xf}
+	_refresh()
+	_toast("отстыкован " + sd + " · ЛКМ — новое место · Q — вернуть", 1)
+
+func _detach_row(i: int) -> void:
+	sel = i
+	_detach()
+
 func _cancel() -> void:
+	if not _carry.is_empty():
+		_carry_restore()
+		_refresh()
+		return
 	if ghost_live:
 		ghost_live = false
 		ghost_seed = ""
@@ -360,6 +435,8 @@ func _cancel() -> void:
 	_refresh()
 
 func _pick(sd: String) -> void:
+	if not _carry.is_empty():
+		_carry_restore()
 	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
 	if e.is_empty():
 		return
@@ -429,13 +506,16 @@ func _place() -> void:
 		return
 	var sd := ghost_seed
 	var snap_desc := ghost_snap
+	var moved := not _carry.is_empty()
 	if _spawn(sd, ghost_xf, true):
+		_carry = {}
 		_reindex()
 		_build_grid()
 		_build_overlay()
 		_apply_view()
 		_refresh()
-		_toast("поставлен " + sd + (" · стык " + snap_desc if snap_desc != "" else " · свободно"), 1)
+		var act := "переставлен " if moved else "поставлен "
+		_toast(act + sd + (" · стык " + snap_desc if snap_desc != "" else " · свободно"), 1)
 
 func _spawn(sd: String, xf: Transform3D, announce: bool) -> bool:
 	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
@@ -490,6 +570,9 @@ func _remove_sel() -> void:
 	_toast("удалён " + sd, 2)
 
 func _clear_all() -> void:
+	_carry = {}
+	ghost_live = false
+	ghost_seed = ""
 	for r in rooms:
 		if is_instance_valid(r):
 			r.queue_free()
@@ -503,6 +586,9 @@ func _clear_all() -> void:
 	_toast("сцена очищена", 2)
 
 func _save() -> void:
+	if not _carry.is_empty():
+		_toast("сначала поставь или верни отсек, потом сохраняй", 2)
+		return
 	if layout.save():
 		_toast("раскладка сохранена · res://data/layout.json", 1)
 	else:
@@ -645,6 +731,8 @@ func _nav_toggle() -> void:
 		_toast("снаружи · обзор орбитой", 0)
 		_refresh()
 		return
+	if not _carry.is_empty():
+		_carry_restore()
 	if room_cells.is_empty():
 		_toast("сначала поставь хотя бы один отсек", 2)
 		return
@@ -826,6 +914,9 @@ func _redraw() -> void:
 	if ghost_live and ghost_seed != "" and has_cursor:
 		var base: Color = Verf.CORE if ghost_ok else Color(1.0, 0.25, 0.3)
 		var hotc: Color = Verf.HOT if ghost_ok else Color(1.0, 0.5, 0.5)
+		if not _carry.is_empty():
+			base = Color(1.0, 0.72, 0.28) if ghost_ok else Color(1.0, 0.25, 0.3)
+			hotc = Color(1.0, 0.90, 0.62) if ghost_ok else Color(1.0, 0.5, 0.5)
 		_ghost_im.surface_begin(Mesh.PRIMITIVE_LINES)
 		_cells_draw(_ghost_im, VerfLayout.cells_xf(ghost_cells, ghost_xf), Color(base.r * 0.5, base.g * 0.5, base.b * 0.5, 1.0), 0.02)
 		_ghost_im.surface_set_color(base)
@@ -833,6 +924,10 @@ func _redraw() -> void:
 		var bmax: Vector3 = ghost_entry["bmax"]
 		_box(_ghost_im, ghost_xf * bmin, ghost_xf * bmax)
 		_ports_draw(_ghost_im, ghost_sockets, ghost_xf, hotc)
+		if not _carry.is_empty():
+			var old: Transform3D = _carry["xf"]
+			_ghost_im.surface_set_color(Color(0.42, 0.34, 0.20, 1.0))
+			_box(_ghost_im, old * bmin, old * bmax)
 		_ghost_im.surface_end()
 		return
 	if sel >= 0 and sel < rooms.size():
@@ -966,6 +1061,8 @@ func _delete(i: int) -> void:
 	_remove_sel()
 
 func _exit() -> void:
+	if not _carry.is_empty():
+		_carry_restore()
 	exit_requested.emit()
 
 func _build_ui() -> void:
@@ -1093,6 +1190,10 @@ func _build_ui() -> void:
 	ebox.add_child(es)
 	col.add_child(ebox)
 
+	col.add_child(_label("ОТСЕК", 10, Color(0.62, 0.66, 0.75)))
+	_tg["detach"] = _button("ОТСТЫКОВАТЬ И НЕСТИ · D", _detach, "Снять выбранный отсек с портов и переставить · Q вернёт обратно")
+	col.add_child(_tg["detach"])
+
 	var nr := HBoxContainer.new()
 	nr.add_theme_constant_override("separation", 3)
 	var bf := _button("К ВЫБРАННОМУ · F", _focus_sel, "Навести камеру на выбранный отсек")
@@ -1183,12 +1284,15 @@ func _refresh() -> void:
 	_stat.text = "отсеков %d · клеток %d · свободных портов %d\nпросмотр %s · сетка %s · клетки %s" % [
 		rooms.size(), room_cells.size(), free_ports,
 		String(MODE_NAMES[mode_ix]), "вкл" if grid_on else "выкл", "вкл" if cells_on else "выкл"]
+	if not _carry.is_empty():
+		_stat.text += "\nнесу " + String(_carry["seed"]) + " · Q — вернуть"
 	if _mode_row:
 		for i in _mode_row.get_child_count():
 			_paint(_mode_row.get_child(i) as Button, i == mode_ix)
 	_paint(_tg.get("grid", null), grid_on)
 	_paint(_tg.get("cells", null), cells_on)
 	_paint(_tg.get("nav", null), nav_on)
+	_paint(_tg.get("detach", null), not _carry.is_empty())
 	for c in _placebox.get_children():
 		c.queue_free()
 	if layout.items.is_empty():
@@ -1204,6 +1308,9 @@ func _refresh() -> void:
 			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			_paint(b, i == sel)
 			row.add_child(b)
+			var mv := _button("↗", _detach_row.bind(idx), "Отстыковать и нести")
+			mv.custom_minimum_size = Vector2(32, 30)
+			row.add_child(mv)
 			var x := _button("✕", _delete.bind(idx), "Удалить этот отсек")
 			x.custom_minimum_size = Vector2(32, 30)
 			row.add_child(x)
