@@ -1,6 +1,6 @@
-// verf glow v4 · gamma additive
+// verf glow v5 · world coords
 shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, specular_disabled;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, specular_disabled, world_vertex_coords;
 
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
 uniform float gamma_add = 1.0;

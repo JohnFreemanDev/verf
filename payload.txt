@@ -1,1192 +1,734 @@
-=== FILE: res://verf/room_cache.gd
-class_name VerfRoomCache
-extends Resource
+=== FILE: res://verf/layout.gd
+class_name VerfLayout
+extends RefCounted
 
-@export var sig: String = ""
-@export var mesh_static: ArrayMesh
-@export var mesh_lines: ArrayMesh
-@export var surf_class: PackedByteArray
-@export var ea: PackedVector3Array
-@export var eb: PackedVector3Array
-@export var en: PackedVector3Array
-@export var es: PackedByteArray
-@export var ports: Array = []
-@export var cells: PackedVector3Array
-@export var spawn: Vector3 = Vector3.ZERO
-@export var box_min: Vector3 = Vector3.ZERO
-@export var box_max: Vector3 = Vector3.ZERO
-@export var info: String = ""
-=== FILE: res://verf/line.gdshader
-// verf line v30 · additive gamma, surface-plane lateral
-shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
-
-uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
-uniform float gamma_add = 1.0;
-uniform vec2 res = vec2(2560.0, 1440.0);
-uniform float width_px = 3.2;
-uniform float detail_k = 0.63;
-uniform float inner = 0.59;
-uniform float cue = 0.52;
-uniform float fog_span = 17.0;
-uniform float glow_amount = 0.68;
-uniform vec3 core_col = vec3(1.0, 0.188, 0.275);
-uniform vec3 hot_col = vec3(1.0, 0.886, 0.902);
-uniform vec3 glow_col = vec3(1.0, 0.0, 0.2);
-uniform float debug_flat = 0.0;
-
-varying float v_side;
-varying float v_core_px;
-varying float v_real_px;
-varying float v_a;
-varying float v_halo;
-varying vec3 v_cc;
-
-float ch2l(float x) {
-	float lo = x / 12.92;
-	float hi = pow(max(x + 0.055, 0.0) / 1.055, 2.4);
-	return mix(lo, hi, step(0.04045, x));
-}
-
-float l2ch(float x) {
-	float lo = x * 12.92;
-	float hi = 1.055 * pow(max(x, 0.0), 1.0 / 2.4) - 0.055;
-	return mix(lo, hi, step(0.0031308, x));
-}
-
-vec3 to_lin(vec3 c) {
-	return vec3(ch2l(c.r), ch2l(c.g), ch2l(c.b));
-}
-
-vec3 to_gam(vec3 c) {
-	return vec3(l2ch(c.r), l2ch(c.g), l2ch(c.b));
-}
-
-void vertex() {
-	vec3 P = VERTEX;
-	vec3 nrm = NORMAL;
-	float nl = length(nrm);
-	if (nl > 1e-6) { nrm = nrm / nl; } else { nrm = vec3(0.0, 1.0, 0.0); }
-
-	float mag = abs(UV.y);
-	float side = UV.y >= 0.0 ? 1.0 : -1.0;
-	float kind = mag > 0.75 ? 1.0 : 0.0;
-
-	vec3 d = TANGENT.xyz;
-	float dl = length(d);
-	if (dl > 1e-6) { d = d / dl; } else { d = vec3(1.0, 0.0, 0.0); }
-
-	vec3 to_cam = CAMERA_POSITION_WORLD - P;
-	vec3 fwd = -to_cam;
-	float fl = length(fwd);
-	if (fl > 1e-6) { fwd = fwd / fl; } else { fwd = vec3(0.0, 0.0, 1.0); }
-
-	vec3 pv = cross(d, nrm);
-	float pl = length(pv);
-	if (pl < 1e-5) { pv = cross(d, vec3(0.0, 1.0, 0.0)); pl = length(pv); }
-	if (pl < 1e-5) { pv = cross(d, vec3(1.0, 0.0, 0.0)); pl = length(pv); }
-	if (pl > 1e-6) { pv = pv / pl; } else { pv = vec3(1.0, 0.0, 0.0); }
-
-	vec4 vp = VIEW_MATRIX * vec4(P, 1.0);
-	float z = max(-vp.z, 0.15);
-	float span = max(fog_span, 1.0);
-	float dep = clamp(z / 18.0, 0.0, 1.0);
-
-	float taper = 0.72 - 0.28 * dep;
-	if (kind > 0.5) { taper = 1.15 - 0.45 * dep; }
-	float k = detail_k;
-	if (kind > 0.5) { k = 1.0; }
-
-	float wB = width_px * k * taper;
-	float gk = 1.2;
-	if (kind > 0.5) { gk = 2.6; }
-	float core_px = wB * 0.5;
-	float quad_px = wB * (1.0 + glow_amount * gk) * 0.5 + 0.75;
-
-	mat4 VP = PROJECTION_MATRIX * VIEW_MATRIX;
-	vec4 c0 = VP * vec4(P, 1.0);
-	vec4 c1 = VP * vec4(P + pv * 0.02, 1.0);
-	vec4 e1 = VP * vec4(P + d * 0.02, 1.0);
-	float w0 = max(abs(c0.w), 1e-4);
-	float w1 = max(abs(c1.w), 1e-4);
-	float w2 = max(abs(e1.w), 1e-4);
-	vec2 sd = (c1.xy / w1 - c0.xy / w0) * res * 0.5 / 0.02;
-	vec2 dr = (e1.xy / w2 - c0.xy / w0) * res * 0.5;
-	float dL = length(dr);
-	if (dL > 1e-4) { dr = dr / dL; } else { dr = vec2(1.0, 0.0); }
-	float den = abs(dot(sd, vec2(-dr.y, dr.x)));
-	float lz = abs(dot(pv, fwd));
-	float kcap = 1.0;
-	if (lz > 1e-3) { kcap = 0.012 / lz; }
-	float hw = clamp(min(quad_px / max(den, 1e-3), kcap), 0.00005, 0.06);
-	if (debug_flat > 0.5) { hw = 0.02; }
-
-	v_real_px = hw * den;
-	v_core_px = core_px;
-	v_side = side;
-	v_cc = mix(core_col, hot_col, (1.0 - dep) * 0.4);
-	v_a = 1.0 - cue * 0.8 * clamp(z / span, 0.0, 1.0);
-	v_halo = glow_amount * 0.10;
-	if (kind > 0.5) { v_halo = glow_amount * 0.30; }
-	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
-
-	VERTEX = P + pv * (side * hw) + nrm * 0.006;
-	NORMAL = nrm;
-}
-
-void fragment() {
-	if (debug_flat > 0.5) {
-		ALBEDO = vec3(0.0, 3.0, 0.0);
-		ALPHA = 1.0;
-	} else {
-		float s_px = abs(v_side) * v_real_px;
-		float aa = max(fwidth(s_px), 0.35);
-		float cov = clamp((v_core_px + aa * 0.5 - s_px) / aa, 0.0, 1.0);
-		float h = pow(clamp(1.0 - abs(v_side), 0.0, 1.0), 2.0) * (1.0 - cov);
-		vec3 col = v_cc * (cov * v_a) + glow_col * (h * v_halo * v_a);
-		if (gamma_add > 0.5) {
-			vec3 dl = texture(screen_tex, SCREEN_UV).rgb;
-			vec3 dg = to_gam(dl);
-			ALBEDO = max(to_lin(dg + col) - dl, vec3(0.0));
-		} else {
-			ALBEDO = to_lin(col);
-		}
-		ALPHA = 1.0;
-	}
-}
-=== FILE: res://verf/room.gd
-class_name VerfRoom
-extends Node3D
-
-const LIFT: float = 0.003
-const BASE_PX: float = 1.6
-const DETAIL_K: float = 0.63
 const CELL: float = 0.6
-const TICK: float = 0.10
-const WELD_MM: float = 1000.0
-const FOG_REF: float = 18.0
-const VER: String = "room v26"
-const CACHE_VER: String = "c2"
-const CACHE_PATH: String = "user://verf_room_cache.res"
-const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
-const HULL_SHADER: Shader = preload("res://verf/hull.gdshader")
-const GLOW_SHADER: Shader = preload("res://verf/glow.gdshader")
+const PATH: String = "res://data/layout.json"
+const OVERLAP_R2: float = 0.12
 
-var _mi: MeshInstance3D = null
-var _ml: MeshInstance3D = null
-var _ok: bool = false
-var _gpu: bool = true
-var _cpu_ready: bool = false
-var _msaa_done: bool = false
-var _spawn: Vector3 = Vector3.ZERO
-var _info: String = "комната не собрана"
-var _px: float = 0.0
-var _upd: int = 0
-var _acc: float = 0.0
-var _force: bool = true
-var _last_cam: Vector3 = Vector3(1e9, 1e9, 1e9)
-var _last_fwd: Vector3 = Vector3.ZERO
-var _last_fov: float = -1.0
-var _last_vh: float = -1.0
-var _last_ss: float = -1.0
-var _last_vs: Vector2 = Vector2.ZERO
-var _last_focal: float = -1.0
+var items: Array = []
 
-var _hp: PackedVector3Array = PackedVector3Array()
-var _hn: PackedVector3Array = PackedVector3Array()
-var _fp: PackedVector3Array = PackedVector3Array()
-var _fn: PackedVector3Array = PackedVector3Array()
-var _gp: PackedVector3Array = PackedVector3Array()
-var _gn: PackedVector3Array = PackedVector3Array()
-var _tp: PackedVector3Array = PackedVector3Array()
-var _tn: PackedVector3Array = PackedVector3Array()
-var _ea: PackedVector3Array = PackedVector3Array()
-var _eb: PackedVector3Array = PackedVector3Array()
-var _en: PackedVector3Array = PackedVector3Array()
-var _es: PackedByteArray = PackedByteArray()
-var _lp: PackedVector3Array = PackedVector3Array()
-var _lc: PackedColorArray = PackedColorArray()
-var _li: PackedInt32Array = PackedInt32Array()
-var _surf_class: PackedByteArray = PackedByteArray()
+func count() -> int:
+	return items.size()
 
-var _st_mesh: ArrayMesh = null
-var _ln_mesh: ArrayMesh = null
+func add(seed: String, pos: Vector3, rot: float) -> void:
+	items.append({"seed": seed, "pos": pos, "rot": rot})
 
-var _mat_h: ShaderMaterial = null
-var _mat_f: ShaderMaterial = null
-var _mat_g: ShaderMaterial = null
-var _mat_t: ShaderMaterial = null
-var _mat_l: StandardMaterial3D = null
-var _mat_gpu: ShaderMaterial = null
+func remove_at(i: int) -> void:
+	if i >= 0 and i < items.size():
+		items.remove_at(i)
 
-var _groups: Array = []
-var _ports: Array = []
-var _cells_w: PackedVector3Array = PackedVector3Array()
+func clear() -> void:
+	items = []
 
-static var current: VerfRoom = null
+static func xf_of(it: Dictionary) -> Transform3D:
+	var pv: Vector3 = it.get("pos", Vector3())
+	return Transform3D(Basis(Vector3(0.0, 1.0, 0.0), float(it.get("rot", 0.0))), pv)
 
-static func from_json(path: String) -> Dictionary:
-	var inst := VerfRoom.new()
-	var res := inst.load_mesh(path)
-	if bool(res["ok"]):
-		current = inst
-	return res
-
-static func drop_cache() -> void:
-	if FileAccess.file_exists(CACHE_PATH):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(CACHE_PATH))
-
-static func stat() -> String:
-	if current != null and is_instance_valid(current):
-		var gl := 0.0
-		if Verf.env != null:
-			gl = Verf.env.glow_intensity if Verf.env.glow_enabled else 0.0
-		return current._info + (" · линия GPU" if current._gpu else " · линия CPU") + " · bloom %.2f" % gl
-	return "комната не собрана"
-
-static func px_now() -> float:
-	if current != null and is_instance_valid(current):
-		return current._px
-	return 0.0
-
-static func updates() -> int:
-	if current != null and is_instance_valid(current):
-		return current._upd
-	return 0
-
-static func restyle() -> void:
-	if current != null and is_instance_valid(current):
-		current.rebuild()
-
-static func tick(cam: Camera3D, delta: float) -> void:
-	if current != null and is_instance_valid(current):
-		current.tick_lines(cam, delta)
-
-static func sockets() -> Array:
-	if current != null and is_instance_valid(current):
-		return current._ports
-	return []
-
-static func cells_world() -> PackedVector3Array:
-	if current != null and is_instance_valid(current):
-		return current._cells_w
-	return PackedVector3Array()
-
-func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == KEY_G:
-			_gpu = not _gpu
-			_force = true
-			rebuild()
-			print("[ВЕРФЬ] линия комнаты: ", "GPU" if _gpu else "CPU")
-
-func _v3(a: Variant) -> Vector3:
-	if typeof(a) != TYPE_ARRAY:
-		return Vector3.ZERO
-	var arr: Array = a
-	if arr.size() < 3:
-		return Vector3.ZERO
-	return Vector3(float(arr[0]), float(arr[1]), float(arr[2]))
-
-func _group_xf(gi: int) -> Transform3D:
-	if gi < 0 or gi >= _groups.size():
-		return Transform3D.IDENTITY
-	var gd: Dictionary = _groups[gi]
-	return Transform3D(Basis(Vector3.UP, float(gd.get("rot", 0.0))), _v3(gd.get("off", [0, 0, 0])))
-
-func _ch(x: float) -> float:
-	if x <= 0.04045:
-		return x / 12.92
-	return pow((x + 0.055) / 1.055, 2.4)
-
-func _s2l(c: Color) -> Color:
-	return Color(_ch(c.r), _ch(c.g), _ch(c.b), c.a)
-
-func _scaled(c: Color, k: float) -> Color:
-	var l: Color = _s2l(c)
-	return Color(l.r * k, l.g * k, l.b * k, 1.0)
-
-func _raw(c: Color) -> Vector3:
-	return Vector3(c.r, c.g, c.b)
-
-func _read(path: String) -> Dictionary:
-	if not FileAccess.file_exists(path):
-		return {}
-	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
+func save(path: String = PATH) -> bool:
+	var out: Array = []
+	for it in items:
+		var p: Vector3 = it["pos"]
+		out.append({"seed": String(it["seed"]), "rot": float(it["rot"]), "pos": [p.x, p.y, p.z]})
+	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
-		return {}
-	var txt: String = f.get_as_text()
+		return false
+	f.store_string(JSON.stringify({"format": "verf-layout", "version": 1, "items": out}, "\t"))
+	f.close()
+	return true
+
+func load_file(path: String = PATH) -> bool:
+	items = []
+	if not FileAccess.file_exists(path):
+		return false
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return false
+	var txt := f.get_as_text()
 	f.close()
 	var j: Variant = JSON.parse_string(txt)
 	if typeof(j) != TYPE_DICTIONARY:
-		return {}
-	return j as Dictionary
-
-func _sig(path: String) -> String:
-	var mt: int = FileAccess.get_modified_time(path)
-	var sz: int = 0
-	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
-	if f != null:
-		sz = int(f.get_length())
-		f.close()
-	return VER + "|" + CACHE_VER + "|" + path + "|" + str(mt) + "|" + str(sz)
-
-func _mk_mat(additive: bool) -> StandardMaterial3D:
-	var m: StandardMaterial3D = StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.vertex_color_use_as_albedo = true
-	m.albedo_color = Color(1, 1, 1, 1)
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	m.disable_ambient_light = true
-	m.metallic = 0.0
-	m.roughness = 1.0
-	if additive:
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		m.set("disable_fog", true)
-	else:
-		m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
-	return m
-
-func _newell(vs: Array, V: Array) -> Vector3:
-	var cnt: int = vs.size()
-	if cnt < 3:
-		return Vector3.UP
-	var n: Vector3 = Vector3.ZERO
-	for i in cnt:
-		var a: Vector3 = _v3(V[int(vs[i])])
-		var b: Vector3 = _v3(V[int(vs[(i + 1) % cnt])])
-		n.x += (a.y - b.y) * (a.z + b.z)
-		n.y += (a.z - b.z) * (a.x + b.x)
-		n.z += (a.x - b.x) * (a.y + b.y)
-	if n.length() < 1e-7:
-		return Vector3.UP
-	return n.normalized()
-
-func _focal_now(ss: float) -> float:
-	var vh: float = maxf(Verf.view_size.y * ss, 1.0)
-	return vh / (2.0 * tan(deg_to_rad(70.0) * 0.5))
-
-func _push_hull() -> void:
-	if _mat_h == null:
-		return
-	_mat_h.set_shader_parameter("core_col", _raw(Verf.CORE))
-	_mat_h.set_shader_parameter("bg_col", _raw(Verf.BG))
-	_mat_h.set_shader_parameter("glow_col", _raw(Verf.GLOW))
-	_mat_h.set_shader_parameter("glow_amount", clampf(float(Verf.P.get("glow", 0.68)), 0.0, 2.0))
-	_mat_h.set_shader_parameter("shell", clampf(float(Verf.P.get("shell", 0.8)), 0.05, 1.0))
-	_mat_h.set_shader_parameter("cue", clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0))
-	_mat_h.set_shader_parameter("fog_span", FOG_REF)
-
-func _push_one_glow(m: ShaderMaterial, k: int) -> void:
-	if m == null:
-		return
-	var face: float = clampf(float(Verf.P.get("face", 0.55)), 0.0, 2.0)
-	var neon: float = clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0)
-	m.set_shader_parameter("kind", k)
-	m.set_shader_parameter("core_col", _raw(Verf.CORE))
-	m.set_shader_parameter("hot_col", _raw(Verf.HOT))
-	m.set_shader_parameter("glow_col", _raw(Verf.GLOW))
-	m.set_shader_parameter("strength", face * neon / 1.15)
-	m.set_shader_parameter("glow_amount", clampf(float(Verf.P.get("glow", 0.68)), 0.0, 2.0))
-	m.set_shader_parameter("glass_amount", clampf(float(Verf.P.get("glass", 0.45)), 0.0, 1.0))
-	m.set_shader_parameter("field_pow", clampf(float(Verf.P.get("field", 0.84)), 0.0, 2.0))
-	m.set_shader_parameter("cue", clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0))
-	m.set_shader_parameter("fog_span", FOG_REF)
-
-func _push_glow() -> void:
-	_push_one_glow(_mat_f, 0)
-	_push_one_glow(_mat_g, 1)
-	_push_one_glow(_mat_t, 2)
-
-func _push_gpu() -> void:
-	if _mat_gpu == null:
-		return
-	var ss: float = clampf(float(Verf.P.get("ss", 2.0)), 0.5, 3.0)
-	var wpx: float = clampf(float(Verf.P.get("width", 1.0)), 0.2, 6.0) * BASE_PX
-	var focal: float = _focal_now(ss)
-	_mat_gpu.set_shader_parameter("res", Verf.view_size * ss)
-	_mat_gpu.set_shader_parameter("width_px", wpx * ss)
-	_mat_gpu.set_shader_parameter("detail_k", DETAIL_K)
-	_mat_gpu.set_shader_parameter("inner", clampf(float(Verf.P.get("inner", 0.59)), 0.0, 1.0))
-	_mat_gpu.set_shader_parameter("cue", clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0))
-	_mat_gpu.set_shader_parameter("fog_span", maxf(2.0, float(Verf.P.get("fog", 17.0))))
-	_mat_gpu.set_shader_parameter("glow_amount", clampf(float(Verf.P.get("glow", 0.68)), 0.0, 2.0))
-	_mat_gpu.set_shader_parameter("core_col", _raw(Verf.CORE))
-	_mat_gpu.set_shader_parameter("hot_col", _raw(Verf.HOT))
-	_mat_gpu.set_shader_parameter("glow_col", _raw(Verf.GLOW))
-	_last_ss = ss
-	_last_vs = Verf.view_size
-	_last_focal = focal
-
-func _make_mats() -> void:
-	_mat_h = ShaderMaterial.new()
-	_mat_h.shader = HULL_SHADER
-	_mat_f = ShaderMaterial.new()
-	_mat_f.shader = GLOW_SHADER
-	_mat_g = ShaderMaterial.new()
-	_mat_g.shader = GLOW_SHADER
-	_mat_t = ShaderMaterial.new()
-	_mat_t.shader = GLOW_SHADER
-	_mat_l = _mk_mat(true)
-	_mat_gpu = ShaderMaterial.new()
-	_mat_gpu.shader = LINE_SHADER
-	_push_hull()
-	_push_glow()
-	_push_gpu()
-
-func _add_surf(mesh: ArrayMesh, pos: PackedVector3Array, nrm: PackedVector3Array, cls: int) -> void:
-	if pos.is_empty():
-		return
-	var a: Array = []
-	a.resize(Mesh.ARRAY_MAX)
-	a[Mesh.ARRAY_VERTEX] = pos
-	if nrm.size() == pos.size():
-		a[Mesh.ARRAY_NORMAL] = nrm
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
-	_surf_class.append(cls)
-
-func _build_static() -> ArrayMesh:
-	_surf_class = PackedByteArray()
-	var mesh: ArrayMesh = ArrayMesh.new()
-	_add_surf(mesh, _hp, _hn, 0)
-	_add_surf(mesh, _fp, _fn, 1)
-	_add_surf(mesh, _gp, _gn, 2)
-	_add_surf(mesh, _tp, _tn, 3)
-	return mesh
-
-func _bind_static(mesh: ArrayMesh) -> void:
-	if mesh == null:
-		return
-	for i in mesh.get_surface_count():
-		var cls: int = 0
-		if i < _surf_class.size():
-			cls = int(_surf_class[i])
-		var m: Material = _mat_h
-		if cls == 1:
-			m = _mat_f
-		elif cls == 2:
-			m = _mat_g
-		elif cls == 3:
-			m = _mat_t
-		mesh.surface_set_material(i, m)
-
-func _build_gpu() -> ArrayMesh:
-	var mesh: ArrayMesh = ArrayMesh.new()
-	var n: int = _ea.size()
-	if n == 0:
-		return mesh
-	var vp := PackedVector3Array()
-	var vn := PackedVector3Array()
-	var vu := PackedVector2Array()
-	var vt := PackedFloat32Array()
-	var vi := PackedInt32Array()
-	vp.resize(n * 4)
-	vn.resize(n * 4)
-	vu.resize(n * 4)
-	vt.resize(n * 16)
-	vi.resize(n * 6)
-	for i in n:
-		var A: Vector3 = _ea[i]
-		var B: Vector3 = _eb[i]
-		var N: Vector3 = _en[i]
-		var dv: Vector3 = B - A
-		var dl: float = dv.length()
-		var dx: float = 1.0
-		var dy: float = 0.0
-		var dz: float = 0.0
-		if dl > 1e-7:
-			dx = dv.x / dl
-			dy = dv.y / dl
-			dz = dv.z / dl
-		var mag: float = 0.5
-		if _es[i] != 0:
-			mag = 1.0
-		var b: int = i * 4
-		vp[b] = A
-		vp[b + 1] = A
-		vp[b + 2] = B
-		vp[b + 3] = B
-		vn[b] = N
-		vn[b + 1] = N
-		vn[b + 2] = N
-		vn[b + 3] = N
-		var o: int = b * 4
-		for k in 4:
-			vt[o] = dx
-			vt[o + 1] = dy
-			vt[o + 2] = dz
-			vt[o + 3] = 1.0
-			o += 4
-		vu[b] = Vector2(0.0, -mag)
-		vu[b + 1] = Vector2(0.0, mag)
-		vu[b + 2] = Vector2(1.0, mag)
-		vu[b + 3] = Vector2(1.0, -mag)
-		var q: int = i * 6
-		vi[q] = b
-		vi[q + 1] = b + 1
-		vi[q + 2] = b + 2
-		vi[q + 3] = b
-		vi[q + 4] = b + 2
-		vi[q + 5] = b + 3
-	var a: Array = []
-	a.resize(Mesh.ARRAY_MAX)
-	a[Mesh.ARRAY_VERTEX] = vp
-	a[Mesh.ARRAY_NORMAL] = vn
-	a[Mesh.ARRAY_TEX_UV] = vu
-	a[Mesh.ARRAY_TANGENT] = vt
-	a[Mesh.ARRAY_INDEX] = vi
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
-	return mesh
-
-func _ensure_cpu() -> void:
-	if _cpu_ready:
-		return
-	var n: int = _ea.size()
-	_lp.resize(n * 4)
-	_lc.resize(n * 4)
-	_li.resize(n * 6)
-	for i in n:
-		var up: Vector3 = _en[i] * LIFT
-		var lat: Vector3 = _en[i].cross(Vector3.UP) * 0.004
-		if lat.length() < 1e-6:
-			lat = Vector3.RIGHT * 0.004
-		var b: int = i * 4
-		_lp[b] = _ea[i] + up - lat
-		_lp[b + 1] = _ea[i] + up + lat
-		_lp[b + 2] = _eb[i] + up + lat
-		_lp[b + 3] = _eb[i] + up - lat
-		var c: Color = Color(1.0, 0.4, 0.5, 1.0)
-		_lc[b] = c
-		_lc[b + 1] = c
-		_lc[b + 2] = c
-		_lc[b + 3] = c
-		var q: int = i * 6
-		_li[q] = b
-		_li[q + 1] = b + 1
-		_li[q + 2] = b + 2
-		_li[q + 3] = b
-		_li[q + 4] = b + 2
-		_li[q + 5] = b + 3
-	_cpu_ready = true
-
-func _mesh_lines() -> ArrayMesh:
-	_ensure_cpu()
-	var mesh: ArrayMesh = ArrayMesh.new()
-	if _lp.size() > 0:
-		var a: Array = []
-		a.resize(Mesh.ARRAY_MAX)
-		a[Mesh.ARRAY_VERTEX] = _lp
-		a[Mesh.ARRAY_COLOR] = _lc
-		a[Mesh.ARRAY_INDEX] = _li
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
-		mesh.surface_set_material(0, _mat_l)
-	return mesh
-
-func _clear_overrides(mi: MeshInstance3D) -> void:
-	if mi == null or mi.mesh == null:
-		return
-	for si in mi.mesh.get_surface_count():
-		mi.set_surface_override_material(si, null)
-
-func _apply_lines() -> void:
-	if _ml == null or not is_instance_valid(_ml):
-		return
-	if _gpu:
-		_push_gpu()
-		if _ln_mesh == null:
-			_ln_mesh = _build_gpu()
-		if _ln_mesh.get_surface_count() > 0:
-			_ln_mesh.surface_set_material(0, _mat_gpu)
-		_ml.mesh = _ln_mesh
-	else:
-		_ml.mesh = _mesh_lines()
-	_clear_overrides(_ml)
-
-func rebuild() -> void:
-	if not _ok:
-		return
-	if _mi == null or not is_instance_valid(_mi):
-		return
-	_push_hull()
-	_push_glow()
-	_force = true
-	_bind_static(_st_mesh)
-	_mi.mesh = _st_mesh
-	_clear_overrides(_mi)
-	_apply_lines()
-
-func tick_lines(cam: Camera3D, delta: float) -> void:
-	if not _ok:
-		return
-	if _ml == null or cam == null:
-		return
-	if not is_instance_valid(_ml):
-		return
-	if not is_inside_tree():
-		return
-	if not _msaa_done:
-		_msaa_done = true
-		var vp := get_viewport()
-		if vp != null:
-			vp.msaa_3d = Viewport.MSAA_4X
-	if _gpu:
-		var ss: float = clampf(float(Verf.P.get("ss", 2.0)), 0.5, 3.0)
-		_px = clampf(float(Verf.P.get("width", 1.0)), 0.2, 6.0) * BASE_PX
-		if _mat_gpu != null:
-			var vh: float = maxf(Verf.view_size.y * ss, 1.0)
-			var focal: float = vh / (2.0 * tan(deg_to_rad(cam.fov) * 0.5))
-			if absf(ss - _last_ss) > 0.001 or Verf.view_size.distance_to(_last_vs) > 0.5 or absf(focal - _last_focal) > 0.5:
-				_last_ss = ss
-				_last_vs = Verf.view_size
-				_last_focal = focal
-				_mat_gpu.set_shader_parameter("res", Verf.view_size * ss)
-				_mat_gpu.set_shader_parameter("width_px", _px * ss)
-		return
-	_ensure_cpu()
-	_acc += delta
-	var cp: Vector3 = cam.global_position
-	var cf: Vector3 = -cam.global_transform.basis.z
-	var cu: Vector3 = cam.global_transform.basis.y
-	var vh2: float = float(Verf.view_size.y)
-	var dirty: bool = _force
-	if not dirty:
-		if cp.distance_to(_last_cam) > 0.02:
-			dirty = true
-		elif cf.dot(_last_fwd) < 0.99993:
-			dirty = true
-		elif absf(cam.fov - _last_fov) > 0.01:
-			dirty = true
-		elif absf(vh2 - _last_vh) > 0.5:
-			dirty = true
-	if not dirty:
-		return
-	if _acc < TICK and not _force:
-		return
-	_acc = 0.0
-	_force = false
-	_last_cam = cp
-	_last_fwd = cf
-	_last_fov = cam.fov
-	_last_vh = vh2
-
-	var focal2: float = vh2 / (2.0 * tan(deg_to_rad(cam.fov) * 0.5))
-	if focal2 < 1.0:
-		focal2 = 1.0
-	var wpx: float = clampf(float(Verf.P.get("width", 1.0)), 0.2, 6.0) * BASE_PX
-	_px = wpx
-	var inner: float = clampf(float(Verf.P.get("inner", 0.59)), 0.0, 1.0)
-	var neon: float = clampf(float(Verf.P.get("neon", 1.15)), 0.0, 4.0)
-	var cue: float = clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0)
-	var span: float = maxf(2.0, float(Verf.P.get("fog", 17.0)))
-	var lc: Color = _scaled(Verf.CORE.lerp(Verf.HOT, 0.35), neon)
-
-	var n: int = _ea.size()
-	for i in n:
-		var A: Vector3 = _ea[i]
-		var B: Vector3 = _eb[i]
-		var mid: Vector3 = (A + B) * 0.5
-		var to_cam: Vector3 = cp - mid
-		var dv: Vector3 = B - A
-		var dl: float = dv.length()
-		if dl < 1e-7:
+		return false
+	var arr: Array = (j as Dictionary).get("items", [])
+	for it in arr:
+		if typeof(it) != TYPE_DICTIONARY:
 			continue
-		var d: Vector3 = dv / dl
-		var lat_dir: Vector3 = d.cross(to_cam)
-		if lat_dir.length() < 1e-5:
-			lat_dir = d.cross(cu)
-		if lat_dir.length() < 1e-5:
-			lat_dir = d.cross(cf)
-		if lat_dir.length() < 1e-5:
+		var d: Dictionary = it
+		var sd := String(d.get("seed", ""))
+		if sd.is_empty():
 			continue
-		lat_dir = lat_dir.normalized()
-		var nn: Vector3 = _en[i]
-		if nn.dot(to_cam) < 0.0:
-			nn = -nn
-		var za: float = maxf((A - cp).dot(cf), 0.15)
-		var zb: float = maxf((B - cp).dot(cf), 0.15)
-		var strong: bool = _es[i] != 0
-		var k: float = DETAIL_K
-		if strong:
-			k = 1.0
-		var unit: float = wpx * k * 0.5 / focal2
-		var ha: float = clampf(unit * za, 0.0002, 0.08)
-		var hb: float = clampf(unit * zb, 0.0002, 0.08)
-		var ca: Vector3 = A + nn * (LIFT + ha * 0.85)
-		var cb: Vector3 = B + nn * (LIFT + hb * 0.85)
-		var la: Vector3 = lat_dir * ha
-		var lb: Vector3 = lat_dir * hb
-		var b: int = i * 4
-		_lp[b] = ca - la
-		_lp[b + 1] = ca + la
-		_lp[b + 2] = cb + lb
-		_lp[b + 3] = cb - lb
-		var zm: float = (za + zb) * 0.5
-		var fade: float = 1.0 - cue * 0.8 * clampf(zm / span, 0.0, 1.0)
-		var alpha: float = fade
-		if not strong:
-			alpha = fade * inner * 0.9
-		var c: Color = Color(lc.r, lc.g, lc.b, clampf(alpha, 0.0, 1.0))
-		_lc[b] = c
-		_lc[b + 1] = c
-		_lc[b + 2] = c
-		_lc[b + 3] = c
-	_upd += 1
-	_ml.mesh = _mesh_lines()
-	_clear_overrides(_ml)
+		items.append({"seed": sd, "rot": float(d.get("rot", 0.0)), "pos": Verf.v3(d.get("pos", [0, 0, 0]))})
+	return true
 
-func _mount(mn: Vector3, mx: Vector3, res: Dictionary) -> void:
-	_make_mats()
-	Verf.P["bloom"] = 0.0
-	Verf.push_all()
-	if Verf.env != null:
-		Verf.env.glow_enabled = false
-		Verf.env.glow_intensity = 0.0
-	name = "Room"
-	_mi = MeshInstance3D.new()
-	_mi.name = "RoomMesh"
-	_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_mi)
-	_ml = MeshInstance3D.new()
-	_ml.name = "RoomLines"
-	_ml.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_ml)
-	var pad: float = 0.5
-	_ml.custom_aabb = AABB(mn - Vector3(pad, pad, pad), (mx - mn) + Vector3(pad, pad, pad) * 2.0)
-	_ok = true
-	_force = true
-	_upd = 0
-	_bind_static(_st_mesh)
-	_mi.mesh = _st_mesh
-	_apply_lines()
-	res["ok"] = true
-	res["node"] = self
-	res["faces"] = _hp
-	res["spawn"] = _spawn
-	res["info"] = _info
+static func snap(a_center: Vector3, a_n: Vector3, b_center: Vector3, b_n: Vector3) -> Transform3D:
+	var rot := atan2(-a_n.x, -a_n.z) - atan2(b_n.x, b_n.z)
+	var basis := Basis(Vector3(0.0, 1.0, 0.0), rot)
+	return Transform3D(basis, a_center - basis * b_center)
 
-func load_mesh(path: String) -> Dictionary:
-	var res: Dictionary = {"ok": false, "why": "", "node": null,
-		"faces": PackedVector3Array(), "spawn": Vector3.ZERO, "info": ""}
-	var _t0: int = Time.get_ticks_msec()
-	var sg: String = _sig(path)
-
-	if ResourceLoader.exists(CACHE_PATH):
-		var c: VerfRoomCache = load(CACHE_PATH) as VerfRoomCache
-		if c != null and c.sig == sg and c.mesh_static != null:
-			_ea = c.ea
-			_eb = c.eb
-			_en = c.en
-			_es = c.es
-			_ports = c.ports
-			_cells_w = c.cells
-			_spawn = c.spawn
-			_info = c.info
-			_st_mesh = c.mesh_static
-			_ln_mesh = c.mesh_lines
-			_surf_class = c.surf_class
-			_hp = _st_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] if _st_mesh.get_surface_count() > 0 else PackedVector3Array()
-			_cpu_ready = false
-			_mount(c.box_min, c.box_max, res)
-			print("[ВЕРФЬ] комната из кэша · ", Time.get_ticks_msec() - _t0, " мс")
-			return res
-
-	var j: Dictionary = _read(path)
-	var _t_read: int = Time.get_ticks_msec()
-	if j.is_empty():
-		res["why"] = "не читается " + path
-		return res
-	var parts: Array = j.get("parts", [])
-	if parts.is_empty():
-		res["why"] = "в json нет массива parts"
-		return res
-
-	var cap_h: int = 0
-	var cap_e: int = 0
-	var cap_g: int = 0
-	var cap_t: int = 0
-	var cap_edge: int = 0
-	for p in parts:
-		var pd0: Dictionary = p
-		for f0 in pd0.get("F", []):
-			var fd0: Dictionary = f0
-			var nv0: int = (fd0.get("v", []) as Array).size()
-			if nv0 < 3:
+static func overlaps(cand: PackedVector3Array, existing: PackedVector3Array) -> bool:
+	for c in cand:
+		for e in existing:
+			if absf(c.y - e.y) > 0.3:
 				continue
-			var tri0: int = (nv0 - 2) * 3
-			if int(fd0.get("gate", 0)) != 0:
-				cap_t += tri0
-			elif int(fd0.get("em", 0)) != 0:
-				cap_e += tri0
-			elif int(fd0.get("glass", 0)) != 0:
-				cap_g += tri0
-			else:
-				cap_h += tri0
-		cap_edge += (pd0.get("E", []) as Array).size()
+			var dx := c.x - e.x
+			var dz := c.z - e.z
+			if dx * dx + dz * dz < OVERLAP_R2:
+				return true
+	return false
 
-	_hp.resize(cap_h)
-	_hn.resize(cap_h)
-	_fp.resize(cap_e)
-	_fn.resize(cap_e)
-	_gp.resize(cap_g)
-	_gn.resize(cap_g)
-	_tp.resize(cap_t)
-	_tn.resize(cap_t)
-	_ea.resize(cap_edge)
-	_eb.resize(cap_edge)
-	_en.resize(cap_edge)
-	_es.resize(cap_edge)
-	var ih: int = 0
-	var ie: int = 0
-	var ig: int = 0
-	var it: int = 0
-	var iedge: int = 0
-
-	_lp = PackedVector3Array()
-	_lc = PackedColorArray()
-	_li = PackedInt32Array()
-	_cpu_ready = false
-	_groups = j.get("groups", [])
-	_ports = []
-	_cells_w = PackedVector3Array()
-
-	var bb: Dictionary = j.get("bbox", {})
-	var bsz: Vector3 = _v3(bb.get("size", [10, 3, 10]))
-	var maxd: float = maxf(bsz.x, maxf(bsz.y, bsz.z))
-	if maxd < 0.001:
-		maxd = 10.0
-
-	var tiles: Array[Vector3] = []
-	var mn: Vector3 = Vector3(1e18, 1e18, 1e18)
-	var mx: Vector3 = Vector3(-1e18, -1e18, -1e18)
-	var nf: int = 0
-	var ne: int = 0
-	var ns: int = 0
-	var dup: int = 0
-	var hit_n: int = 0
-	var seen: Dictionary = {}
-
-	for p in parts:
-		var pd: Dictionary = p
-		var raw: Array = pd.get("V", [])
-		var V: Array[Vector3] = []
-		V.resize(raw.size())
-		for ai in raw.size():
-			var aa: Array = raw[ai]
-			var q := Vector3(float(aa[0]), float(aa[1]), float(aa[2]))
-			V[ai] = q
-			mn.x = minf(mn.x, q.x)
-			mn.y = minf(mn.y, q.y)
-			mn.z = minf(mn.z, q.z)
-			mx.x = maxf(mx.x, q.x)
-			mx.y = maxf(mx.y, q.y)
-			mx.z = maxf(mx.z, q.z)
-		if V.is_empty():
-			continue
-		var F: Array = pd.get("F", [])
-		var E: Array = pd.get("E", [])
-		var FN: Array[Vector3] = []
-		var FC: Array[Vector3] = []
-		FN.resize(F.size())
-		FC.resize(F.size())
-
-		for fi in F.size():
-			var fd: Dictionary = F[fi]
-			var vs: Array = fd.get("v", [])
-			var vn: int = vs.size()
-			if vn < 3:
-				FN[fi] = Vector3.UP
-				FC[fi] = Vector3.ZERO
-				continue
-			var n: Vector3 = Vector3.ZERO
-			if fd.has("n"):
-				n = _v3(fd["n"])
-			if n.length() < 0.5:
-				n = _newell(vs, raw)
-			n = n.normalized()
-			var c: Vector3 = Vector3.ZERO
-			for i in vn:
-				c += V[int(vs[i])]
-			c /= float(vn)
-			FN[fi] = n
-			FC[fi] = c
-			nf += 1
-			var gt: int = int(fd.get("gate", 0))
-			var em: int = int(fd.get("em", 0))
-			var gl: int = int(fd.get("glass", 0))
-			var p0: Vector3 = V[int(vs[0])]
-			if gt != 0:
-				var nl: Vector3 = n * LIFT
-				for i in range(1, vn - 1):
-					_tp[it] = p0 + nl
-					_tp[it + 1] = V[int(vs[i])] + nl
-					_tp[it + 2] = V[int(vs[i + 1])] + nl
-					_tn[it] = n
-					_tn[it + 1] = n
-					_tn[it + 2] = n
-					it += 3
-			elif em != 0:
-				var nl2: Vector3 = n * LIFT
-				for i in range(1, vn - 1):
-					_fp[ie] = p0 + nl2
-					_fp[ie + 1] = V[int(vs[i])] + nl2
-					_fp[ie + 2] = V[int(vs[i + 1])] + nl2
-					_fn[ie] = n
-					_fn[ie + 1] = n
-					_fn[ie + 2] = n
-					ie += 3
-			elif gl != 0:
-				var nl3: Vector3 = n * LIFT
-				for i in range(1, vn - 1):
-					_gp[ig] = p0 + nl3
-					_gp[ig + 1] = V[int(vs[i])] + nl3
-					_gp[ig + 2] = V[int(vs[i + 1])] + nl3
-					_gn[ig] = n
-					_gn[ig + 1] = n
-					_gn[ig + 2] = n
-					ig += 3
-			else:
-				if n.y > 0.85 and c.y > -0.03 and c.y < 0.06:
-					tiles.append(c)
-				for i in range(1, vn - 1):
-					_hp[ih] = p0
-					_hp[ih + 1] = V[int(vs[i])]
-					_hp[ih + 2] = V[int(vs[i + 1])]
-					_hn[ih] = n
-					_hn[ih + 1] = n
-					_hn[ih + 2] = n
-					ih += 3
-
-		var adj: Dictionary = {}
-		var vfaces: Dictionary = {}
-		var vf_ready: bool = false
-		for fi in F.size():
-			var vs2: Array = (F[fi] as Dictionary).get("v", [])
-			var cnt2: int = vs2.size()
-			for i in cnt2:
-				var a2: int = int(vs2[i])
-				var b2: int = int(vs2[(i + 1) % cnt2])
-				var key: int = mini(a2, b2) * 1000000 + maxi(a2, b2)
-				if not adj.has(key):
-					adj[key] = [fi]
-				else:
-					(adj[key] as Array).append(fi)
-
-		for e in E:
-			var ea: Array = e
-			if ea.size() < 2:
-				continue
-			var ai: int = int(ea[0])
-			var bi: int = int(ea[1])
-			if ai >= V.size() or bi >= V.size():
-				continue
-			var A: Vector3 = V[ai]
-			var B: Vector3 = V[bi]
-			var dv: Vector3 = B - A
-			var dl: float = dv.length()
-			if dl < 1e-7:
-				continue
-			var qa := Vector3i(int(round(A.x * WELD_MM)), int(round(A.y * WELD_MM)), int(round(A.z * WELD_MM)))
-			var qb := Vector3i(int(round(B.x * WELD_MM)), int(round(B.y * WELD_MM)), int(round(B.z * WELD_MM)))
-			if qa == qb:
-				continue
-			var lo: Vector3i = qa
-			var hi: Vector3i = qb
-			var swap: bool = false
-			if qa.x > qb.x:
-				swap = true
-			elif qa.x == qb.x:
-				if qa.y > qb.y:
-					swap = true
-				elif qa.y == qb.y and qa.z > qb.z:
-					swap = true
-			if swap:
-				lo = qb
-				hi = qa
-			var bucket: Dictionary
-			if seen.has(lo):
-				bucket = seen[lo]
-			else:
-				bucket = {}
-				seen[lo] = bucket
-			if bucket.has(hi):
-				dup += 1
-				continue
-			bucket[hi] = true
-
-			ne += 1
-			var d: Vector3 = dv / dl
-			var is_free: bool = false
-			if ea.size() > 2:
-				is_free = int(ea[2]) != 0
-			var N: Vector3 = Vector3.ZERO
-			if ea.size() > 3 and typeof(ea[3]) == TYPE_ARRAY:
-				N = _v3(ea[3])
-				if N.length() > 0.5:
-					hit_n += 1
-			var fs: Array = adj.get(mini(ai, bi) * 1000000 + maxi(ai, bi), [])
-			if N.length() < 0.5:
-				if fs.size() == 1:
-					N = FN[int(fs[0])]
-				elif fs.size() >= 2:
-					var n1: Vector3 = FN[int(fs[0])]
-					var n2: Vector3 = FN[int(fs[1])]
-					if n1.dot(n2) >= 0.4:
-						N = (n1 + n2).normalized()
-					else:
-						N = (n1 + n2).normalized()
-						if N.length() < 0.3:
-							N = n1
-			if N.length() < 0.5 and is_free:
-				if not vf_ready:
-					for fi3 in F.size():
-						for vv in (F[fi3] as Dictionary).get("v", []):
-							var iv: int = int(vv)
-							if not vfaces.has(iv):
-								vfaces[iv] = [fi3]
-							else:
-								(vfaces[iv] as Array).append(fi3)
-					vf_ready = true
-				var mid0: Vector3 = (A + B) * 0.5
-				var tol: float = maxf(maxd * 0.0005, dl * 0.02)
-				var bd: float = 1e18
-				var cand: Array = []
-				if vfaces.has(ai):
-					cand.append_array(vfaces[ai])
-				if vfaces.has(bi):
-					cand.append_array(vfaces[bi])
-				for cv in cand:
-					var fi2: int = int(cv)
-					if fi2 >= FN.size():
-						continue
-					var nn2: Vector3 = FN[fi2]
-					var cc0: Vector3 = FC[fi2]
-					if absf(nn2.dot(A - cc0)) > tol:
-						continue
-					if absf(nn2.dot(B - cc0)) > tol:
-						continue
-					if absf(nn2.dot(dv)) > dl * 0.05:
-						continue
-					var dd: float = cc0.distance_to(mid0)
-					if dd < bd:
-						bd = dd
-						N = nn2
-			if N.length() < 0.5:
-				var ref: Vector3 = Vector3.UP
-				if absf(d.y) >= 0.9:
-					ref = Vector3.RIGHT
-				N = d.cross(ref)
-				if N.length() < 1e-6:
-					N = Vector3.UP
-			N = N.normalized()
-
-			var strong: bool = true
-			if is_free:
-				strong = false
-			elif fs.size() >= 2:
-				strong = FN[int(fs[0])].dot(FN[int(fs[1])]) < 0.4
-			if strong:
-				ns += 1
-			_ea[iedge] = A
-			_eb[iedge] = B
-			_en[iedge] = N
-			_es[iedge] = 1 if strong else 0
-			iedge += 1
-
-	_hp.resize(ih)
-	_hn.resize(ih)
-	_fp.resize(ie)
-	_fn.resize(ie)
-	_gp.resize(ig)
-	_gn.resize(ig)
-	_tp.resize(it)
-	_tn.resize(it)
-	_ea.resize(iedge)
-	_eb.resize(iedge)
-	_en.resize(iedge)
-	_es.resize(iedge)
-
-	if _hp.is_empty() and _ea.is_empty():
-		res["why"] = "ни одной грани не собралось"
-		return res
-	if mn.x > mx.x:
-		mn = Vector3.ZERO
-		mx = Vector3.ONE
-	var _t_edges: int = Time.get_ticks_msec()
-
-	var nav: Array = j.get("nav", [])
-	for gi in _groups.size():
-		var xf2 := _group_xf(gi)
-		if gi >= nav.size():
-			continue
-		var nd: Dictionary = nav[gi]
-		for cv in nd.get("cells", []):
-			if typeof(cv) != TYPE_ARRAY:
-				continue
-			var ca: Array = cv
-			if ca.size() < 2:
-				continue
-			_cells_w.append(xf2 * Vector3(float(ca[0]) * CELL, 0.0, float(ca[1]) * CELL))
-		for pv in ports_src(nd):
-			var pd2: Dictionary = pv
-			_ports.append({
-				"gi": gi,
-				"d": String(pd2.get("d", "")),
-				"center": xf2 * _v3(pd2.get("center", [0, 0, 0])),
-				"n": (xf2.basis * _v3(pd2.get("n", [0, 0, 1]))).normalized(),
-				"u": (xf2.basis * _v3(pd2.get("U", [1, 0, 0]))).normalized(),
-				"v": (xf2.basis * _v3(pd2.get("V", [0, 1, 0]))).normalized(),
-				"bw": float(pd2.get("bw", 0.6)),
-				"bh": float(pd2.get("bh", 0.9)),
-				"kind": int(pd2.get("kind", 0))})
-
-	_spawn = Vector3((mn.x + mx.x) * 0.5, 0.0, (mn.z + mx.z) * 0.5)
-	if not tiles.is_empty():
-		var best: Vector3 = tiles[0]
-		var bd2: float = 1e18
-		for t in tiles:
-			var d2: float = Vector2(t.x - _spawn.x, t.z - _spawn.z).length_squared()
-			if d2 < bd2:
-				bd2 = d2
-				best = t
-		_spawn = Vector3(best.x, best.y, best.z)
-
-	_info = "%s · групп %d · частей %d · граней %d · рёбер %d (контур %d / деталь %d) · нормалей %d · дублей %d · стекло %d · поле %d · портов %d · клеток %d" % [
-		VER, _groups.size(), parts.size(), nf, ne, ns, ne - ns, hit_n, dup,
-		_gp.size() / 3, _tp.size() / 3, _ports.size(), _cells_w.size()]
-
-	_st_mesh = _build_static()
-	_ln_mesh = _build_gpu()
-
-	var cache := VerfRoomCache.new()
-	cache.sig = sg
-	cache.mesh_static = _st_mesh
-	cache.mesh_lines = _ln_mesh
-	cache.surf_class = _surf_class
-	cache.ea = _ea
-	cache.eb = _eb
-	cache.en = _en
-	cache.es = _es
-	cache.ports = _ports
-	cache.cells = _cells_w
-	cache.spawn = _spawn
-	cache.box_min = mn
-	cache.box_max = mx
-	cache.info = _info
-	var err := ResourceSaver.save(cache, CACHE_PATH)
-	if err != OK:
-		push_warning("[ВЕРФЬ] кэш не записан: " + str(err))
-
-	_mount(mn, mx, res)
-	var _t_mesh: int = Time.get_ticks_msec()
-	print("[ВЕРФЬ] фазы мс · чтение+парс ", _t_read - _t0, " · грани+рёбра ", _t_edges - _t_read, " · меши+nav+кэш ", _t_mesh - _t_edges)
-	return res
-
-func ports_src(nd: Dictionary) -> Array:
-	var out: Array = []
-	for pv in nd.get("ports", []):
-		if typeof(pv) == TYPE_DICTIONARY:
-			out.append(pv)
+static func cells_xf(local: PackedVector3Array, xf: Transform3D) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	out.resize(local.size())
+	for i in local.size():
+		out[i] = xf * local[i]
 	return out
+=== FILE: res://editor.gd
+extends Node3D
+
+signal exit_requested
+
+const CELL: float = 0.6
+const SNAP_RADIUS: float = 3.2
+const DRAG_PX: float = 6.0
+
+var boot_error: String = ""
+
+var cam: Camera3D
+var yaw: float = 0.72
+var pitch: float = 0.62
+var dist: float = 14.0
+var focus: Vector3 = Vector3()
+
+var layout: VerfLayout
+var rooms: Array = []
+var room_sockets: Array = []
+var room_cells: PackedVector3Array = PackedVector3Array()
+
+var ghost_seed: String = ""
+var ghost_entry: Dictionary = {}
+var ghost_sockets: Array = []
+var ghost_cells: PackedVector3Array = PackedVector3Array()
+var ghost_center: Vector3 = Vector3()
+var ghost_xf: Transform3D = Transform3D()
+var ghost_rot: float = 0.0
+var ghost_ok: bool = true
+var ghost_snap: String = ""
+var ghost_live: bool = false
+
+var sel: int = -1
+var cursor: Vector3 = Vector3()
+var has_cursor: bool = false
+
+var _drag: int = 0
+var _moved: float = 0.0
+var _mouse: Vector2 = Vector2()
+var _ghost_mi: MeshInstance3D
+var _ghost_im: ImmediateMesh
+var _ghost_mat: StandardMaterial3D
+var _font: FontVariation
+var _ui: Control
+var _stat: Label
+var _hint: Label
+var _libbox: VBoxContainer
+var _placebox: VBoxContainer
+var _hud: Label
+
+func _ready() -> void:
+	name = "Editor"
+	Verf.reset_runtime()
+	VerfRoom.current = null
+
+	var vp := get_viewport()
+	vp.msaa_3d = Viewport.MSAA_2X
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	vp.scaling_3d_scale = clampf(float(Verf.P.get("ss", 2.0)), 0.5, 3.0)
+
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+	env.glow_enabled = false
+	Verf.env = env
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	Verf.push_all()
+
+	cam = Camera3D.new()
+	cam.fov = 60.0
+	cam.near = 0.05
+	cam.far = 400.0
+	add_child(cam)
+	cam.current = true
+
+	_ghost_mat = Verf.plain(true)
+	_ghost_im = ImmediateMesh.new()
+	_ghost_mi = MeshInstance3D.new()
+	_ghost_mi.name = "Ghost"
+	_ghost_mi.mesh = _ghost_im
+	_ghost_mi.material_override = _ghost_mat
+	_ghost_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ghost_mi.custom_aabb = AABB(Vector3(-400, -20, -400), Vector3(800, 60, 800))
+	add_child(_ghost_mi)
+
+	layout = VerfLayout.new()
+
+	var lib := VerfLibrary.load_lib()
+	if not bool(lib["ok"]):
+		boot_error = "Библиотека не открылась: " + String(lib["why"]) + "\nПоложи rooms.library.json в res://data/"
+		return
+
+	_build_ui()
+
+	if layout.load_file():
+		for i in layout.items.size():
+			var it: Dictionary = layout.items[i]
+			_spawn(String(it["seed"]), VerfLayout.xf_of(it), false)
+		_reindex()
+	_refresh()
+	_frame_all()
+
+func _process(delta: float) -> void:
+	if cam == null:
+		return
+	Verf.set_viewport(get_viewport().get_visible_rect().size)
+	var cp := cos(pitch)
+	var dir := Vector3(sin(yaw) * cp, sin(pitch), cos(yaw) * cp)
+	cam.global_position = focus + dir * dist
+	cam.look_at(focus, Vector3(0.0, 1.0, 0.0))
+	_mouse = get_viewport().get_mouse_position()
+	_update_cursor()
+	for r in rooms:
+		if is_instance_valid(r):
+			r.tick_lines(cam, delta)
+	_update_ghost()
+	_redraw()
+
+func _update_cursor() -> void:
+	has_cursor = false
+	if cam == null:
+		return
+	var o := cam.project_ray_origin(_mouse)
+	var n := cam.project_ray_normal(_mouse)
+	if absf(n.y) < 1e-4:
+		return
+	var t := -o.y / n.y
+	if t <= 0.0 or t > 600.0:
+		return
+	cursor = o + n * t
+	has_cursor = true
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if _drag != 0:
+			_moved += mm.relative.length()
+			if _drag == 1:
+				yaw -= mm.relative.x * 0.006
+				pitch = clampf(pitch + mm.relative.y * 0.005, -0.15, 1.45)
+			else:
+				var k := dist * 0.0016
+				focus.x -= cos(yaw) * mm.relative.x * k
+				focus.z += sin(yaw) * mm.relative.x * k
+				focus.x += sin(yaw) * mm.relative.y * k
+				focus.z += cos(yaw) * mm.relative.y * k
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+			dist = clampf(dist * 0.9, 1.0, 160.0)
+			return
+		if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
+			dist = clampf(dist * 1.1, 1.0, 160.0)
+			return
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				_drag = 1
+				_moved = 0.0
+			else:
+				var was := _moved
+				_drag = 0
+				if was < DRAG_PX:
+					_click()
+			return
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed:
+				_drag = 2
+				_moved = 0.0
+			else:
+				var was2 := _moved
+				_drag = 0
+				if was2 < DRAG_PX:
+					_cancel()
+			return
+	if event is InputEventKey and event.pressed and not event.echo:
+		var kk := event as InputEventKey
+		if kk.ctrl_pressed and kk.physical_keycode == KEY_S:
+			_save()
+			get_viewport().set_input_as_handled()
+			return
+		match kk.physical_keycode:
+			KEY_R:
+				ghost_rot += PI * 0.5
+				ghost_snap = ""
+			KEY_Q:
+				_cancel()
+			KEY_DELETE, KEY_X:
+				_remove_sel()
+			KEY_F:
+				_frame_all()
+			KEY_TAB:
+				if _ui:
+					_ui.visible = not _ui.visible
+				get_viewport().set_input_as_handled()
+
+func _cells_of_item(i: int) -> PackedVector3Array:
+	if i < 0 or i >= layout.items.size():
+		return PackedVector3Array()
+	var sd := String(layout.items[i]["seed"])
+	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
+	return VerfLayout.cells_xf(VerfLibrary.cells_of(e), VerfLayout.xf_of(layout.items[i]))
+
+func _click() -> void:
+	if ghost_live and ghost_seed != "":
+		_place()
+		return
+	var best := -1
+	var bd := 0.45
+	for i in rooms.size():
+		for c in _cells_of_item(i):
+			var d := Vector2(c.x - cursor.x, c.z - cursor.z).length()
+			if d < bd:
+				bd = d
+				best = i
+	sel = best
+	_refresh()
+
+func _cancel() -> void:
+	if ghost_live:
+		ghost_live = false
+		ghost_seed = ""
+		ghost_snap = ""
+	else:
+		sel = -1
+	_refresh()
+
+func _pick(sd: String) -> void:
+	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
+	if e.is_empty():
+		return
+	ghost_seed = sd
+	ghost_entry = e
+	ghost_sockets = VerfLibrary.sockets_of(e)
+	ghost_cells = VerfLibrary.cells_of(e)
+	ghost_center = VerfLibrary.center_of(e)
+	ghost_rot = 0.0
+	ghost_live = true
+	sel = -1
+	_refresh()
+
+func _occupied(a: Vector3, skip_room: int) -> bool:
+	for j in room_sockets.size():
+		if j == skip_room:
+			continue
+		var arr: Array = room_sockets[j]
+		for s in arr:
+			if a.distance_to(s["center"]) < 0.08:
+				return true
+	return false
+
+func _update_ghost() -> void:
+	if not ghost_live or ghost_seed == "":
+		return
+	if not has_cursor:
+		ghost_ok = false
+		return
+	var best_xf := Transform3D()
+	var best_score := 1e18
+	var best_desc := ""
+	var found := false
+	for i in room_sockets.size():
+		var arr: Array = room_sockets[i]
+		for ai in arr.size():
+			var a: Dictionary = arr[ai]
+			var ac: Vector3 = a["center"]
+			if Vector2(ac.x - cursor.x, ac.z - cursor.z).length() > SNAP_RADIUS:
+				continue
+			if _occupied(ac, i):
+				continue
+			for b in ghost_sockets:
+				var xf := VerfLayout.snap(ac, a["n"], b["center"], b["n"])
+				var c := xf * ghost_center
+				var score := Vector2(c.x - cursor.x, c.z - cursor.z).length()
+				if score < best_score:
+					best_score = score
+					best_xf = xf
+					best_desc = "%s:%s → %s" % [String(layout.items[i]["seed"]), String(a["d"]), String(b["d"])]
+					found = true
+	if found:
+		ghost_xf = best_xf
+		ghost_snap = best_desc
+	else:
+		var gx := roundf(cursor.x / CELL) * CELL
+		var gz := roundf(cursor.z / CELL) * CELL
+		ghost_xf = Transform3D(Basis(Vector3(0.0, 1.0, 0.0), ghost_rot), Vector3(gx, 0.0, gz))
+		ghost_snap = ""
+	var cand := VerfLayout.cells_xf(ghost_cells, ghost_xf)
+	ghost_ok = not VerfLayout.overlaps(cand, room_cells)
+
+func _place() -> void:
+	if not ghost_ok:
+		return
+	if _spawn(ghost_seed, ghost_xf, true):
+		_reindex()
+		_refresh()
+
+func _spawn(sd: String, xf: Transform3D, announce: bool) -> bool:
+	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
+	if e.is_empty():
+		return false
+	var inst := VerfRoom.new()
+	var r := inst.load_mesh(String(e["path"]))
+	if not bool(r["ok"]):
+		push_warning("[ВЕРФЬ] отсек не собрался: " + String(r["why"]))
+		return false
+	add_child(inst)
+	inst.name = "Room_" + sd
+	inst.transform = xf
+	rooms.append(inst)
+	layout.add(sd, xf.origin, xf.basis.get_euler().y)
+	if announce:
+		VerfRoom.current = inst
+	return true
+
+func _reindex() -> void:
+	room_sockets = []
+	room_cells = PackedVector3Array()
+	for i in rooms.size():
+		var inst: VerfRoom = rooms[i]
+		var arr: Array = []
+		for s in inst.sockets():
+			var d: Dictionary = s.duplicate()
+			d["center"] = inst.transform * s["center"]
+			d["n"] = (inst.transform.basis * s["n"]).normalized()
+			d["u"] = (inst.transform.basis * s["u"]).normalized()
+			d["v"] = (inst.transform.basis * s["v"]).normalized()
+			arr.append(d)
+		room_sockets.append(arr)
+		for c in inst.cells_world():
+			room_cells.append(inst.transform * c)
+
+func _remove_sel() -> void:
+	if sel < 0 or sel >= rooms.size():
+		return
+	var inst: Node = rooms[sel]
+	rooms.remove_at(sel)
+	layout.remove_at(sel)
+	if is_instance_valid(inst):
+		inst.queue_free()
+	sel = -1
+	_reindex()
+	_refresh()
+
+func _clear_all() -> void:
+	for r in rooms:
+		if is_instance_valid(r):
+			r.queue_free()
+	rooms = []
+	layout.clear()
+	sel = -1
+	_reindex()
+	_refresh()
+
+func _save() -> void:
+	if layout.save():
+		_hint.text = "раскладка сохранена · res://data/layout.json"
+	else:
+		_hint.text = "не удалось записать layout.json"
+
+func _reload() -> void:
+	_clear_all()
+	if layout.load_file():
+		for i in layout.items.size():
+			var it: Dictionary = layout.items[i]
+			_spawn(String(it["seed"]), VerfLayout.xf_of(it), false)
+		_reindex()
+	_frame_all()
+	_refresh()
+
+func _frame_all() -> void:
+	if room_cells.is_empty():
+		focus = Vector3()
+		dist = 14.0
+		return
+	var mn := Vector3(1e18, 1e18, 1e18)
+	var mx := Vector3(-1e18, -1e18, -1e18)
+	for c in room_cells:
+		mn.x = minf(mn.x, c.x)
+		mn.z = minf(mn.z, c.z)
+		mx.x = maxf(mx.x, c.x)
+		mx.z = maxf(mx.z, c.z)
+	focus = Vector3((mn.x + mx.x) * 0.5, 1.0, (mn.z + mx.z) * 0.5)
+	dist = clampf(maxf(mx.x - mn.x, mx.z - mn.z) * 1.5 + 4.0, 5.0, 160.0)
+
+func _restyle_all() -> void:
+	for r in rooms:
+		if is_instance_valid(r):
+			r.rebuild()
+
+func _quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	_ghost_im.surface_add_vertex(a)
+	_ghost_im.surface_add_vertex(b)
+	_ghost_im.surface_add_vertex(b)
+	_ghost_im.surface_add_vertex(c)
+	_ghost_im.surface_add_vertex(c)
+	_ghost_im.surface_add_vertex(d)
+	_ghost_im.surface_add_vertex(d)
+	_ghost_im.surface_add_vertex(a)
+
+func _box(mn: Vector3, mx: Vector3) -> void:
+	var p: Array = [
+		Vector3(mn.x, mn.y, mn.z), Vector3(mx.x, mn.y, mn.z),
+		Vector3(mx.x, mn.y, mx.z), Vector3(mn.x, mn.y, mx.z),
+		Vector3(mn.x, mx.y, mn.z), Vector3(mx.x, mx.y, mn.z),
+		Vector3(mx.x, mx.y, mx.z), Vector3(mn.x, mx.y, mx.z)]
+	var es: Array = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]]
+	for e in es:
+		_ghost_im.surface_add_vertex(p[int(e[0])])
+		_ghost_im.surface_add_vertex(p[int(e[1])])
+
+func _cells(cells: PackedVector3Array, col: Color, y: float) -> void:
+	_ghost_im.surface_set_color(col)
+	var h := CELL * 0.5
+	for c in cells:
+		_quad(Vector3(c.x - h, c.y + y, c.z - h), Vector3(c.x + h, c.y + y, c.z - h),
+			Vector3(c.x + h, c.y + y, c.z + h), Vector3(c.x - h, c.y + y, c.z + h))
+
+func _ports(arr: Array, xf: Transform3D, col: Color) -> void:
+	_ghost_im.surface_set_color(col)
+	for s in arr:
+		var c: Vector3 = xf * s["center"]
+		var u: Vector3 = (xf.basis * s["u"]).normalized() * float(s["bw"])
+		var v: Vector3 = (xf.basis * s["v"]).normalized() * float(s["bh"])
+		_quad(c - u - v, c + u - v, c + u + v, c - u + v)
+		var n: Vector3 = (xf.basis * s["n"]).normalized() * 0.35
+		_ghost_im.surface_add_vertex(c)
+		_ghost_im.surface_add_vertex(c + n)
+
+func _redraw() -> void:
+	_ghost_im.clear_surfaces()
+	if ghost_live and ghost_seed != "" and has_cursor:
+		var base: Color = Verf.CORE if ghost_ok else Color(1.0, 0.25, 0.3)
+		var hotc: Color = Verf.HOT if ghost_ok else Color(1.0, 0.5, 0.5)
+		_ghost_im.surface_begin(Mesh.PRIMITIVE_LINES)
+		_cells(VerfLayout.cells_xf(ghost_cells, ghost_xf), Color(base.r * 0.5, base.g * 0.5, base.b * 0.5, 1.0), 0.02)
+		_ghost_im.surface_set_color(base)
+		var bmin: Vector3 = ghost_entry["bmin"]
+		var bmax: Vector3 = ghost_entry["bmax"]
+		_box(ghost_xf * bmin, ghost_xf * bmax)
+		_ports(ghost_sockets, ghost_xf, hotc)
+		_ghost_im.surface_end()
+		return
+	if sel >= 0 and sel < rooms.size():
+		var inst: VerfRoom = rooms[sel]
+		_ghost_im.surface_begin(Mesh.PRIMITIVE_LINES)
+		_cells(_cells_of_item(sel), Color(0.25, 0.85, 1.0, 1.0), 0.03)
+		_ghost_im.surface_end()
+
+func _label(t: String, size: int, c: Color) -> Label:
+	var l := Label.new()
+	l.text = t
+	l.add_theme_font_override("font", _font)
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", c)
+	return l
+
+func _button(t: String, fn: Callable) -> Button:
+	var b := Button.new()
+	b.text = t
+	b.custom_minimum_size = Vector2(0, 32)
+	b.add_theme_font_override("font", _font)
+	b.add_theme_font_size_override("font_size", 11)
+	b.add_theme_color_override("font_color", Verf.HOT)
+	b.pressed.connect(fn)
+	return b
+
+func _slider(title: String, key: String, lo: float, hi: float) -> Control:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	var lab := _label(title, 9, Color(0.62, 0.66, 0.75))
+	box.add_child(lab)
+	var s := HSlider.new()
+	s.min_value = lo
+	s.max_value = hi
+	s.step = 0.01
+	s.value = float(Verf.P.get(key, lo))
+	s.custom_minimum_size = Vector2(0, 18)
+	s.value_changed.connect(func(v):
+		Verf.P[key] = v
+		lab.text = "%s · %.2f" % [title, v]
+		_restyle_all())
+	box.add_child(s)
+	lab.text = "%s · %.2f" % [title, s.value]
+	return box
+
+func _build_ui() -> void:
+	var mono := SystemFont.new()
+	mono.font_names = PackedStringArray(["Cascadia Mono", "JetBrains Mono", "Consolas", "DejaVu Sans Mono", "monospace"])
+	_font = FontVariation.new()
+	_font.base_font = mono
+	_font.spacing_glyph = 1
+
+	var layer := CanvasLayer.new()
+	layer.layer = 8
+	add_child(layer)
+
+	_hud = Label.new()
+	_hud.position = Vector2(16, 12)
+	_hud.add_theme_font_override("font", _font)
+	_hud.add_theme_font_size_override("font_size", 13)
+	_hud.add_theme_color_override("font_color", Verf.HOT)
+	_hud.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	_hud.add_theme_constant_override("shadow_offset_x", 1)
+	_hud.add_theme_constant_override("shadow_offset_y", 1)
+	layer.add_child(_hud)
+
+	_ui = Control.new()
+	_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_ui)
+
+	var panel := PanelContainer.new()
+	panel.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	panel.offset_left = -336
+	panel.offset_top = 10
+	panel.offset_bottom = -10
+	panel.offset_right = -10
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.043, 0.016, 0.035, 0.95)
+	sb.border_color = Verf.CORE
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(12)
+	sb.content_margin_left = 12.0
+	sb.content_margin_right = 12.0
+	sb.content_margin_top = 12.0
+	sb.content_margin_bottom = 12.0
+	panel.add_theme_stylebox_override("panel", sb)
+	_ui.add_child(panel)
+
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 8)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(col)
+
+	col.add_child(_label("РЕДАКТОР ОТСЕКОВ", 15, Verf.HOT))
+	_stat = _label("", 11, Verf.CORE)
+	_stat.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(_stat)
+
+	col.add_child(_label("ПАЛИТРА", 10, Color(0.62, 0.66, 0.75)))
+	var pal := HBoxContainer.new()
+	pal.add_theme_constant_override("separation", 4)
+	for k in Verf.PAL_ORDER:
+		var kk := String(k)
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(0, 26)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_font_override("font", _font)
+		b.add_theme_font_size_override("font_size", 8)
+		var d: Dictionary = Verf.PALETTES[kk]
+		b.text = String(d["n"]).substr(0, 3)
+		b.add_theme_color_override("font_color", d["core"])
+		b.pressed.connect(func():
+			Verf.set_palette(kk)
+			_restyle_all()
+			_refresh())
+		pal.add_child(b)
+	col.add_child(pal)
+
+	col.add_child(_slider("ТОЛЩИНА", "width", 0.3, 3.0))
+	col.add_child(_slider("ЯРКОСТЬ", "neon", 0.2, 3.0))
+
+	col.add_child(_label("БИБЛИОТЕКА · " + VerfLibrary.info, 10, Color(0.62, 0.66, 0.75)))
+	_libbox = VBoxContainer.new()
+	_libbox.add_theme_constant_override("separation", 5)
+	col.add_child(_libbox)
+
+	col.add_child(_label("ПОСТАВЛЕНО", 10, Color(0.62, 0.66, 0.75)))
+	_placebox = VBoxContainer.new()
+	_placebox.add_theme_constant_override("separation", 5)
+	col.add_child(_placebox)
+
+	var acts := VBoxContainer.new()
+	acts.add_theme_constant_override("separation", 5)
+	acts.add_child(_button("СОХРАНИТЬ · CTRL+S", func(): _save()))
+	acts.add_child(_button("ПЕРЕЧИТАТЬ РАСКЛАДКУ", func(): _reload()))
+	acts.add_child(_button("ОЧИСТИТЬ СЦЕНУ", func(): _clear_all()))
+	acts.add_child(_button("В МЕНЮ", func(): exit_requested.emit()))
+	col.add_child(acts)
+
+	_hint = _label("ЛКМ — поставить · тяни — обзор · ПКМ — панорама\nR — поворот · Q — отмена · X — удалить · F — кадр · TAB — панель", 10, Color(0.55, 0.6, 0.7))
+	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(_hint)
+
+	for e in VerfLibrary.entries:
+		var ee: Dictionary = e
+		var sd := String(ee["seed"])
+		var b2 := Button.new()
+		b2.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b2.custom_minimum_size = Vector2(0, 44)
+		b2.add_theme_font_override("font", _font)
+		b2.add_theme_font_size_override("font_size", 10)
+		b2.add_theme_color_override("font_color", Verf.HOT)
+		var dm: Vector3i = ee["dims"]
+		b2.text = "%s · %s\n%d×%d×%d кл · портов %d · %s" % [
+			String(ee["name"]), sd, dm.x, dm.y, dm.z, int(ee["ports"]), String(ee["cls"])]
+		b2.pressed.connect(func(): _pick(sd))
+		_libbox.add_child(b2)
+
+func _refresh() -> void:
+	if _stat == null:
+		return
+	var free_ports := 0
+	for i in room_sockets.size():
+		for s in room_sockets[i]:
+			if not _occupied(s["center"], i):
+				free_ports += 1
+	_stat.text = "отсеков %d · клеток %d · свободных портов %d" % [rooms.size(), room_cells.size(), free_ports]
+	if _hud:
+		var mode := "ОБЗОР"
+		if ghost_live:
+			mode = "ПРИЗРАК " + ghost_seed + (" · СТЫК " + ghost_snap if ghost_snap != "" else " · СВОБОДНО")
+			if not ghost_ok:
+				mode += " · ПЕРЕСЕЧЕНИЕ"
+		elif sel >= 0:
+			mode = "ВЫБРАН " + String(layout.items[sel]["seed"])
+		_hud.text = "РЕДАКТОР · " + mode
+	for c in _placebox.get_children():
+		c.queue_free()
+	if layout.items.is_empty():
+		_placebox.add_child(_label("пусто · выбери отсек слева", 10, Color(0.5, 0.55, 0.65)))
+	else:
+		for i in layout.items.size():
+			var idx := i
+			var it: Dictionary = layout.items[i]
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 4)
+			var b := _button(String(it["seed"]), func():
+				sel = idx
+				_refresh())
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			if i == sel:
+				b.add_theme_color_override("font_color", Verf.CORE)
+			row.add_child(b)
+			var x := _button("✕", func():
+				sel = idx
+				_remove_sel())
+			x.custom_minimum_size = Vector2(32, 32)
+			row.add_child(x)
+			_placebox.add_child(row)
