@@ -6,6 +6,8 @@ const CELL: float = 0.6
 const SNAP_RADIUS: float = 3.2
 const DRAG_PX: float = 6.0
 const PICK_R: float = 0.45
+const CACHE_FILE: String = "user://verf_room_cache.res"
+const FIT_TOL: float = 0.3
 const MODE_NAMES: Array = ["ПАНЦИРЬ", "ТЕЛО", "КАРКАС"]
 const HELP: String = "ЛКМ — поставить / выбрать · тяни — обзор · ПКМ — панорама\nколесо — масштаб · 1 2 3 — изо / фас / план\nM — режим · G — сетка · C — клетки · V — внутрь\nD — отстыковка: возьми отсек ЛКМ и тяни · R — поворот\nQ — отмена / вернуть · X — удалить · F — к выбранному\nCtrl+Z — отменить · H — вписать всё · Ctrl+S — сохранить\nTAB — панель · Esc — меню"
 
@@ -714,24 +716,63 @@ func _place() -> void:
 	var act := "переставлен " if moved else "поставлен "
 	_toast(act + sd + (" · стык " + snap_desc if snap_desc != "" else " · свободно"), 1)
 
+func _drop_cache_file() -> void:
+	if FileAccess.file_exists(CACHE_FILE):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(CACHE_FILE))
+
+func _node_aabb(inst: Node) -> AABB:
+	var mi: Node = inst.get("_mi")
+	if mi != null and mi is MeshInstance3D:
+		var m: Mesh = (mi as MeshInstance3D).mesh
+		if m != null:
+			return m.get_aabb()
+	return AABB()
+
+func _fits(a: AABB, mn: Vector3, mx: Vector3) -> bool:
+	if a.size.length() < 1e-4:
+		return false
+	return a.position.distance_to(mn) <= FIT_TOL and a.end.distance_to(mx) <= FIT_TOL
+
 func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
 	if e.is_empty():
 		_toast("семени " + sd + " нет в библиотеке", 2)
 		return {}
-	var cells := VerfLayout.cells_xf(VerfLibrary.cells_of(e), xf)
-	var lib_socks := VerfLibrary.sockets_of(e)
+	var wmin: Vector3 = e["bmin"]
+	var wmax: Vector3 = e["bmax"]
+	var path := String(e["path"])
+	_drop_cache_file()
 	var inst := VerfRoom.new()
-	var r := inst.load_mesh(String(e["path"]))
+	var r := inst.load_mesh(path)
 	if not bool(r["ok"]):
 		_toast("отсек не собрался: " + String(r["why"]), 2)
 		inst.queue_free()
 		return {}
+	var box := _node_aabb(inst)
+	if not _fits(box, wmin, wmax):
+		_toast("меш не тот у " + sd + ": габарит %s вместо %s — пересобираю" % [
+			_fmt_box(box), _fmt_want(wmin, wmax)], 2)
+		inst.queue_free()
+		_drop_cache_file()
+		inst = VerfRoom.new()
+		r = inst.load_mesh(path)
+		if not bool(r["ok"]):
+			inst.queue_free()
+			return {}
+		box = _node_aabb(inst)
+		if not _fits(box, wmin, wmax):
+			_toast("меш " + sd + " снова чужой: %s вместо %s — не ставлю" % [
+				_fmt_box(box), _fmt_want(wmin, wmax)], 2)
+			inst.queue_free()
+			return {}
+	var cells := PackedVector3Array()
+	for c in inst.cells_world():
+		cells.append(xf * c)
 	if cells.is_empty():
-		for c in inst.cells_world():
-			cells.append(xf * c)
+		cells = VerfLayout.cells_xf(VerfLibrary.cells_of(e), xf)
+	var lib_socks := inst.sockets()
 	if lib_socks.is_empty():
-		lib_socks = inst.sockets()
+		lib_socks = VerfLibrary.sockets_of(e)
 	if cells.is_empty():
 		_toast("у " + sd + " нет клеток в nav — выгрузи отсек заново", 2)
 		inst.queue_free()
@@ -751,10 +792,16 @@ func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 	var rec := {
 		"uid": _uid, "seed": sd, "node": inst,
 		"cells": cells, "sockets": socks,
-		"bmin": e["bmin"], "bmax": e["bmax"]
+		"bmin": box.position, "bmax": box.end
 	}
 	placed.append(rec)
 	return rec
+
+func _fmt_box(a: AABB) -> String:
+	return "%.2f/%.2f/%.2f … %.2f/%.2f/%.2f" % [a.position.x, a.position.y, a.position.z, a.end.x, a.end.y, a.end.z]
+
+func _fmt_want(mn: Vector3, mx: Vector3) -> String:
+	return "%.2f/%.2f/%.2f … %.2f/%.2f/%.2f" % [mn.x, mn.y, mn.z, mx.x, mx.y, mx.z]
 
 func _drop(p: Dictionary) -> void:
 	var i := placed.find(p)
@@ -1229,7 +1276,7 @@ func _toast(msg: String, kind: int) -> void:
 	l.add_theme_constant_override("shadow_offset_x", 1)
 	l.add_theme_constant_override("shadow_offset_y", 1)
 	_toastbox.add_child(l)
-	_toasts.append({"l": l, "t": 3.6})
+	_toasts.append({"l": l, "t": 4.0})
 	while _toasts.size() > 5:
 		var old: Dictionary = _toasts.pop_front()
 		if is_instance_valid(old["l"]):
@@ -1372,7 +1419,7 @@ func _build_ui() -> void:
 	_toastbox = VBoxContainer.new()
 	_toastbox.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	_toastbox.offset_left = 16
-	_toastbox.offset_top = -160
+	_toastbox.offset_top = -170
 	_toastbox.offset_bottom = -16
 	_toastbox.add_theme_constant_override("separation", 3)
 	layer.add_child(_toastbox)
