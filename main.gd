@@ -1,11 +1,13 @@
 extends Node
 
 const GameScript := preload("res://game.gd")
+const EditorScript := preload("res://editor.gd")
 
-enum St { MENU, PLAY, PAUSE }
+enum St { MENU, PLAY, PAUSE, EDIT }
 
 var state: int = St.MENU
 var game: Node3D = null
+var editor: Node3D = null
 var layer: CanvasLayer
 var menu: Control
 var pause: Control
@@ -20,8 +22,9 @@ func _ready() -> void:
 	layer = CanvasLayer.new()
 	layer.layer = 10
 	add_child(layer)
-	menu = _screen("ВЕРФЬ", "комната из генератора отсеков · тренога из генератора пехоты", [
+	menu = _screen("ВЕРФЬ", "отсеки из генератора · тренога из генератора пехоты", [
 		["ИГРА", Callable(self, "start_game")],
+		["РЕДАКТОР ОТСЕКОВ", Callable(self, "start_editor")],
 		["ВЫХОД", Callable(self, "quit_game")]])
 	layer.add_child(menu)
 	err = Label.new()
@@ -33,7 +36,7 @@ func _ready() -> void:
 	err.visible = false
 	(menu.get_meta("box") as VBoxContainer).add_child(err)
 	busy = Label.new()
-	busy.text = "СБОРКА ОТСЕКА…"
+	busy.text = "СБОРКА…"
 	busy.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	busy.add_theme_font_override("font", font)
 	busy.add_theme_font_size_override("font_size", 16)
@@ -107,13 +110,18 @@ func _screen(title_text: String, sub: String, items: Array) -> Control:
 	return root
 
 func _drop_game() -> void:
-	if game == null:
-		return
-	if is_instance_valid(game):
-		if game.get_parent() == self:
-			remove_child(game)
-		game.queue_free()
-	game = null
+	if game != null:
+		if is_instance_valid(game):
+			if game.get_parent() == self:
+				remove_child(game)
+			game.queue_free()
+		game = null
+	if editor != null:
+		if is_instance_valid(editor):
+			if editor.get_parent() == self:
+				remove_child(editor)
+			editor.queue_free()
+		editor = null
 	Verf.reset_runtime()
 	VerfRoom.current = null
 	TripodLines.clear()
@@ -123,14 +131,14 @@ func start_game() -> void:
 		return
 	_drop_game()
 	err.visible = false
-	busy.visible = true
 	busy.text = "СБОРКА ОТСЕКА…"
+	busy.visible = true
+	await get_tree().process_frame
 	var t0 := Time.get_ticks_msec()
 	var g := GameScript.new()
 	g.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(g)
-	var ms := Time.get_ticks_msec() - t0
-	print("[ВЕРФЬ] сборка сцены: ", ms, " мс")
+	print("[ВЕРФЬ] сборка сцены: ", Time.get_ticks_msec() - t0, " мс")
 	busy.visible = false
 	if g.boot_error != "":
 		err.text = g.boot_error
@@ -145,6 +153,35 @@ func start_game() -> void:
 	pause.visible = false
 	get_tree().paused = false
 	state = St.PLAY
+
+func start_editor() -> void:
+	_drop_game()
+	err.visible = false
+	busy.text = "СБОРКА РЕДАКТОРА…"
+	busy.visible = true
+	await get_tree().process_frame
+	var t0 := Time.get_ticks_msec()
+	var e := EditorScript.new()
+	e.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(e)
+	print("[ВЕРФЬ] редактор: ", Time.get_ticks_msec() - t0, " мс")
+	busy.visible = false
+	var be := String(e.get("boot_error"))
+	if be != "":
+		err.text = be
+		err.visible = true
+		if e.get_parent() == self:
+			remove_child(e)
+		e.queue_free()
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		return
+	e.connect("exit_requested", Callable(self, "to_menu"))
+	editor = e
+	menu.visible = false
+	pause.visible = false
+	get_tree().paused = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	state = St.EDIT
 
 func to_menu() -> void:
 	get_tree().paused = false
@@ -164,6 +201,10 @@ func _input(event: InputEvent) -> void:
 	if not event.pressed or event.echo:
 		return
 	if event.physical_keycode != KEY_ESCAPE:
+		return
+	if state == St.EDIT:
+		to_menu()
+		get_viewport().set_input_as_handled()
 		return
 	if state == St.PLAY:
 		state = St.PAUSE
