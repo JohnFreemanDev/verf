@@ -5,6 +5,8 @@ signal exit_requested
 const CELL: float = 0.6
 const SNAP_RADIUS: float = 3.2
 const DRAG_PX: float = 6.0
+const MODE_NAMES: Array = ["ПАНЦИРЬ", "ТЕЛО", "КАРКАС"]
+const HELP: String = "ЛКМ — поставить / выбрать · тяни — обзор · ПКМ — панорама\nколесо — масштаб · 1 2 3 — изо / фас / план\nM — режим · G — сетка · C — клетки · V — внутрь\nR — поворот · Q — отмена · X — удалить\nF — к выбранному · H — вписать всё · Ctrl+S — сохранить\nTAB — панель · Esc — меню"
 
 var boot_error: String = ""
 
@@ -34,24 +36,52 @@ var sel: int = -1
 var cursor: Vector3 = Vector3()
 var has_cursor: bool = false
 
+var mode_ix: int = 0
+var grid_on: bool = true
+var cells_on: bool = false
+var inner_val: float = 0.59
+
+var nav_on: bool = false
+var nav_pos: Vector3 = Vector3()
+var nav_yaw: float = 0.0
+var nav_pitch: float = 0.0
+var nav_eye: float = 1.62
+var nav_spd: float = 0.0
+var nav_zone: int = -1
+
 var _drag: int = 0
 var _moved: float = 0.0
 var _mouse: Vector2 = Vector2()
 var _ghost_mi: MeshInstance3D
 var _ghost_im: ImmediateMesh
 var _ghost_mat: StandardMaterial3D
+var _ov_mi: MeshInstance3D
+var _ov_im: ImmediateMesh
+var _ov_mat: StandardMaterial3D
+var _grid_mi: MeshInstance3D
+var _grid_mat: StandardMaterial3D
+var _grid_sig: String = ""
 var _font: FontVariation
 var _ui: Control
+var _panel: PanelContainer
 var _stat: Label
 var _hint: Label
+var _hud: Label
+var _hud2: Label
 var _libbox: VBoxContainer
 var _placebox: VBoxContainer
-var _hud: Label
+var _toastbox: VBoxContainer
+var _toasts: Array = []
+var _mode_row: HBoxContainer
+var _tg: Dictionary = {}
+var _sb_off: StyleBoxFlat
+var _sb_on: StyleBoxFlat
 
 func _ready() -> void:
 	name = "Editor"
 	Verf.reset_runtime()
 	VerfRoom.current = null
+	inner_val = float(Verf.P.get("inner", 0.59))
 
 	var vp := get_viewport()
 	vp.msaa_3d = Viewport.MSAA_2X
@@ -74,6 +104,24 @@ func _ready() -> void:
 	cam.far = 400.0
 	add_child(cam)
 	cam.current = true
+
+	_grid_mat = Verf.plain(true)
+	_grid_mi = MeshInstance3D.new()
+	_grid_mi.name = "Grid"
+	_grid_mi.material_override = _grid_mat
+	_grid_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_grid_mi.custom_aabb = AABB(Vector3(-400, -2, -400), Vector3(800, 8, 800))
+	add_child(_grid_mi)
+
+	_ov_mat = Verf.plain(true)
+	_ov_im = ImmediateMesh.new()
+	_ov_mi = MeshInstance3D.new()
+	_ov_mi.name = "Overlay"
+	_ov_mi.mesh = _ov_im
+	_ov_mi.material_override = _ov_mat
+	_ov_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ov_mi.custom_aabb = AABB(Vector3(-400, -20, -400), Vector3(800, 60, 800))
+	add_child(_ov_mi)
 
 	_ghost_mat = Verf.plain(true)
 	_ghost_im = ImmediateMesh.new()
@@ -99,24 +147,57 @@ func _ready() -> void:
 			var it: Dictionary = layout.items[i]
 			_spawn(String(it["seed"]), VerfLayout.xf_of(it), false)
 		_reindex()
-	_refresh()
 	_frame_all()
+	_build_grid()
+	_build_overlay()
+	_apply_view()
+	_refresh()
+	_toast("редактор готов · " + VerfLibrary.info, 0)
 
 func _process(delta: float) -> void:
 	if cam == null:
 		return
 	Verf.set_viewport(get_viewport().get_visible_rect().size)
-	var cp := cos(pitch)
-	var dir := Vector3(sin(yaw) * cp, sin(pitch), cos(yaw) * cp)
-	cam.global_position = focus + dir * dist
-	cam.look_at(focus, Vector3(0.0, 1.0, 0.0))
 	_mouse = get_viewport().get_mouse_position()
-	_update_cursor()
+	if nav_on:
+		_nav_step(delta)
+	else:
+		var cp := cos(pitch)
+		var dir := Vector3(sin(yaw) * cp, sin(pitch), cos(yaw) * cp)
+		cam.global_position = focus + dir * dist
+		cam.look_at(focus, Vector3(0.0, 1.0, 0.0))
+		_update_cursor()
 	for r in rooms:
 		if is_instance_valid(r):
 			r.tick_lines(cam, delta)
-	_update_ghost()
+	if not nav_on:
+		_update_ghost()
 	_redraw()
+	_hud_tick()
+	_toast_tick(delta)
+
+func _hud_tick() -> void:
+	if _hud == null:
+		return
+	var s := "РЕДАКТОР · " + String(MODE_NAMES[mode_ix])
+	if nav_on:
+		s += " · ВНУТРИ"
+	elif ghost_live:
+		s += " · ПРИЗРАК " + ghost_seed
+		s += (" · СТЫК " + ghost_snap) if ghost_snap != "" else " · СВОБОДНО"
+		if not ghost_ok:
+			s += " · ПЕРЕСЕЧЕНИЕ"
+	elif sel >= 0 and sel < layout.items.size():
+		s += " · ВЫБРАН " + String(layout.items[sel]["seed"])
+	_hud.text = s
+	if _hud2 == null:
+		return
+	if nav_on:
+		_hud2.text = "X %.1f  Z %.1f  ·  %.1f м/с  ·  отсек %d  ·  V — выйти" % [nav_pos.x, nav_pos.z, nav_spd, nav_zone + 1]
+	elif ghost_live:
+		_hud2.text = "ЛКМ — поставить · R — повернуть · Q — снять призрак"
+	else:
+		_hud2.text = "ЛКМ — выбрать · тяни — обзор · ПКМ — панорама · V — войти внутрь"
 
 func _update_cursor() -> void:
 	has_cursor = false
@@ -132,28 +213,95 @@ func _update_cursor() -> void:
 	cursor = o + n * t
 	has_cursor = true
 
-func _unhandled_input(event: InputEvent) -> void:
+func _input(event: InputEvent) -> void:
+	if not nav_on:
+		return
 	if event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
+		nav_yaw -= mm.relative.x * 0.0026
+		nav_pitch = clampf(nav_pitch + mm.relative.y * 0.0022, -1.30, 1.30)
+		get_viewport().set_input_as_handled()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		var kk := event as InputEventKey
+		if kk.ctrl_pressed and kk.physical_keycode == KEY_S:
+			_save()
+			get_viewport().set_input_as_handled()
+			return
+		match kk.physical_keycode:
+			KEY_V:
+				_nav_toggle()
+				get_viewport().set_input_as_handled()
+				return
+			KEY_M:
+				_set_mode((mode_ix + 1) % MODE_NAMES.size())
+				return
+			KEY_G:
+				_set_grid(not grid_on)
+				return
+			KEY_C:
+				_set_cells(not cells_on)
+				return
+			KEY_1:
+				_view_preset(0)
+				return
+			KEY_2:
+				_view_preset(1)
+				return
+			KEY_3:
+				_view_preset(2)
+				return
+			KEY_H:
+				_frame_all()
+				_toast("кадр по всей раскладке", 0)
+				return
+			KEY_F:
+				_focus_sel()
+				return
+			KEY_R:
+				if not nav_on:
+					ghost_rot += PI * 0.5
+					ghost_snap = ""
+					_toast("поворот призрака %.0f°" % fposmod(rad_to_deg(ghost_rot), 360.0), 0)
+				return
+			KEY_Q:
+				if not nav_on:
+					_cancel()
+				return
+			KEY_DELETE, KEY_X:
+				if not nav_on:
+					_remove_sel()
+				return
+			KEY_TAB:
+				if _ui:
+					_ui.visible = not _ui.visible
+				get_viewport().set_input_as_handled()
+				return
+		return
+	if nav_on:
+		return
+	if event is InputEventMouseMotion:
+		var mm2 := event as InputEventMouseMotion
 		if _drag != 0:
-			_moved += mm.relative.length()
+			_moved += mm2.relative.length()
 			if _drag == 1:
-				yaw -= mm.relative.x * 0.006
-				pitch = clampf(pitch + mm.relative.y * 0.005, -0.15, 1.45)
+				yaw -= mm2.relative.x * 0.006
+				pitch = clampf(pitch + mm2.relative.y * 0.005, -0.15, 1.45)
 			else:
 				var k := dist * 0.0016
-				focus.x -= cos(yaw) * mm.relative.x * k
-				focus.z += sin(yaw) * mm.relative.x * k
-				focus.x += sin(yaw) * mm.relative.y * k
-				focus.z += cos(yaw) * mm.relative.y * k
+				focus.x -= cos(yaw) * mm2.relative.x * k
+				focus.z += sin(yaw) * mm2.relative.x * k
+				focus.x += sin(yaw) * mm2.relative.y * k
+				focus.z += cos(yaw) * mm2.relative.y * k
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			dist = clampf(dist * 0.9, 1.0, 160.0)
+			dist = clampf(dist * 0.9, 0.6, 160.0)
 			return
 		if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			dist = clampf(dist * 1.1, 1.0, 160.0)
+			dist = clampf(dist * 1.1, 0.6, 160.0)
 			return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
@@ -175,26 +323,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				if was2 < DRAG_PX:
 					_cancel()
 			return
-	if event is InputEventKey and event.pressed and not event.echo:
-		var kk := event as InputEventKey
-		if kk.ctrl_pressed and kk.physical_keycode == KEY_S:
-			_save()
-			get_viewport().set_input_as_handled()
-			return
-		match kk.physical_keycode:
-			KEY_R:
-				ghost_rot += PI * 0.5
-				ghost_snap = ""
-			KEY_Q:
-				_cancel()
-			KEY_DELETE, KEY_X:
-				_remove_sel()
-			KEY_F:
-				_frame_all()
-			KEY_TAB:
-				if _ui:
-					_ui.visible = not _ui.visible
-				get_viewport().set_input_as_handled()
 
 func _cells_of_item(i: int) -> PackedVector3Array:
 	if i < 0 or i >= layout.items.size():
@@ -216,6 +344,8 @@ func _click() -> void:
 				bd = d
 				best = i
 	sel = best
+	if best >= 0:
+		_toast("выбран " + String(layout.items[best]["seed"]), 0)
 	_refresh()
 
 func _cancel() -> void:
@@ -223,6 +353,7 @@ func _cancel() -> void:
 		ghost_live = false
 		ghost_seed = ""
 		ghost_snap = ""
+		_toast("призрак снят", 0)
 	else:
 		sel = -1
 	_refresh()
@@ -239,6 +370,7 @@ func _pick(sd: String) -> void:
 	ghost_rot = 0.0
 	ghost_live = true
 	sel = -1
+	_toast("призрак · " + sd + " · ЛКМ ставит", 0)
 	_refresh()
 
 func _occupied(a: Vector3, skip_room: int) -> bool:
@@ -292,10 +424,17 @@ func _update_ghost() -> void:
 
 func _place() -> void:
 	if not ghost_ok:
+		_toast("пересечение клеток — не ставлю", 2)
 		return
-	if _spawn(ghost_seed, ghost_xf, true):
+	var sd := ghost_seed
+	var snap_desc := ghost_snap
+	if _spawn(sd, ghost_xf, true):
 		_reindex()
+		_build_grid()
+		_build_overlay()
+		_apply_view()
 		_refresh()
+		_toast("поставлен " + sd + (" · стык " + snap_desc if snap_desc != "" else " · свободно"), 1)
 
 func _spawn(sd: String, xf: Transform3D, announce: bool) -> bool:
 	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
@@ -304,7 +443,7 @@ func _spawn(sd: String, xf: Transform3D, announce: bool) -> bool:
 	var inst := VerfRoom.new()
 	var r := inst.load_mesh(String(e["path"]))
 	if not bool(r["ok"]):
-		push_warning("[ВЕРФЬ] отсек не собрался: " + String(r["why"]))
+		_toast("отсек не собрался: " + String(r["why"]), 2)
 		return false
 	add_child(inst)
 	inst.name = "Room_" + sd
@@ -334,7 +473,9 @@ func _reindex() -> void:
 
 func _remove_sel() -> void:
 	if sel < 0 or sel >= rooms.size():
+		_toast("нечего удалять — выбери отсек", 2)
 		return
+	var sd := String(layout.items[sel]["seed"])
 	var inst: Node = rooms[sel]
 	rooms.remove_at(sel)
 	layout.remove_at(sel)
@@ -342,7 +483,10 @@ func _remove_sel() -> void:
 		inst.queue_free()
 	sel = -1
 	_reindex()
+	_build_grid()
+	_build_overlay()
 	_refresh()
+	_toast("удалён " + sd, 2)
 
 func _clear_all() -> void:
 	for r in rooms:
@@ -352,13 +496,16 @@ func _clear_all() -> void:
 	layout.clear()
 	sel = -1
 	_reindex()
+	_build_grid()
+	_build_overlay()
 	_refresh()
+	_toast("сцена очищена", 2)
 
 func _save() -> void:
 	if layout.save():
-		_hint.text = "раскладка сохранена · res://data/layout.json"
+		_toast("раскладка сохранена · res://data/layout.json", 1)
 	else:
-		_hint.text = "не удалось записать layout.json"
+		_toast("не удалось записать layout.json", 2)
 
 func _reload() -> void:
 	_clear_all()
@@ -368,39 +515,215 @@ func _reload() -> void:
 			_spawn(String(it["seed"]), VerfLayout.xf_of(it), false)
 		_reindex()
 	_frame_all()
+	_build_grid()
+	_build_overlay()
+	_apply_view()
 	_refresh()
+	_toast("раскладка перечитана · отсеков " + str(rooms.size()), 1)
 
-func _frame_all() -> void:
+func _bounds() -> Array:
 	if room_cells.is_empty():
-		focus = Vector3()
-		dist = 14.0
-		return
-	var mn := Vector3(1e18, 1e18, 1e18)
-	var mx := Vector3(-1e18, -1e18, -1e18)
+		return [Vector3(-3, 0, -3), Vector3(3, 3, 3)]
+	var mn := Vector3(1e18, 0, 1e18)
+	var mx := Vector3(-1e18, 3, -1e18)
 	for c in room_cells:
 		mn.x = minf(mn.x, c.x)
 		mn.z = minf(mn.z, c.z)
 		mx.x = maxf(mx.x, c.x)
 		mx.z = maxf(mx.z, c.z)
+	return [mn, mx]
+
+func _frame_all() -> void:
+	var b := _bounds()
+	var mn: Vector3 = b[0]
+	var mx: Vector3 = b[1]
 	focus = Vector3((mn.x + mx.x) * 0.5, 1.0, (mn.z + mx.z) * 0.5)
 	dist = clampf(maxf(mx.x - mn.x, mx.z - mn.z) * 1.5 + 4.0, 5.0, 160.0)
 
-func _restyle_all() -> void:
+func _focus_sel() -> void:
+	if sel < 0 or sel >= layout.items.size():
+		_frame_all()
+		return
+	var cells := _cells_of_item(sel)
+	if cells.is_empty():
+		_frame_all()
+		return
+	var mn := Vector3(1e18, 0, 1e18)
+	var mx := Vector3(-1e18, 3, -1e18)
+	for c in cells:
+		mn.x = minf(mn.x, c.x)
+		mn.z = minf(mn.z, c.z)
+		mx.x = maxf(mx.x, c.x)
+		mx.z = maxf(mx.z, c.z)
+	focus = Vector3((mn.x + mx.x) * 0.5, 1.2, (mn.z + mx.z) * 0.5)
+	dist = clampf(maxf(mx.x - mn.x, mx.z - mn.z) * 1.6 + 2.5, 3.0, 60.0)
+	_toast("камера к " + String(layout.items[sel]["seed"]), 0)
+
+func _view_preset(k: int) -> void:
+	if nav_on:
+		_nav_toggle()
+	var b := _bounds()
+	var mn: Vector3 = b[0]
+	var mx: Vector3 = b[1]
+	var sz := mx - mn
+	if k == 0:
+		yaw = 0.72
+		pitch = 0.62
+		_frame_all()
+	elif k == 1:
+		yaw = 0.0
+		pitch = 0.02
+		focus = Vector3((mn.x + mx.x) * 0.5, sz.y * 0.5, (mn.z + mx.z) * 0.5)
+		dist = clampf(sz.z * 1.6 + 3.0, 4.0, 120.0)
+	else:
+		yaw = 0.0
+		pitch = 1.42
+		focus = Vector3((mn.x + mx.x) * 0.5, 0.0, (mn.z + mx.z) * 0.5)
+		dist = clampf(maxf(sz.x, sz.z) * 1.45 + 3.0, 5.0, 160.0)
+	_refresh()
+
+func _set_mode(i: int) -> void:
+	mode_ix = clampi(i, 0, MODE_NAMES.size() - 1)
+	_apply_view()
+	_refresh()
+	_toast("просмотр · " + String(MODE_NAMES[mode_ix]), 0)
+
+func _set_grid(v: bool) -> void:
+	grid_on = v
+	if _grid_mi:
+		_grid_mi.visible = v and not nav_on
+	_refresh()
+	_toast("сетка " + ("вкл" if v else "выкл"), 0)
+
+func _set_cells(v: bool) -> void:
+	cells_on = v
+	_build_overlay()
+	_refresh()
+	_toast("клетки " + ("вкл" if v else "выкл"), 0)
+
+func _apply_view() -> void:
+	Verf.P["inner"] = 1.0 if mode_ix == 2 else inner_val
 	for r in rooms:
-		if is_instance_valid(r):
-			r.rebuild()
+		if not is_instance_valid(r):
+			continue
+		var mi: Node = r.get("_mi")
+		var ml: Node = r.get("_ml")
+		if mi != null:
+			mi.visible = mode_ix != 2
+		if ml != null:
+			ml.visible = mode_ix != 1
+		r.rebuild()
+	if _grid_mi:
+		_grid_mi.visible = grid_on and not nav_on
+	if _ov_mi:
+		_ov_mi.visible = cells_on and not nav_on
 
-func _quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
-	_ghost_im.surface_add_vertex(a)
-	_ghost_im.surface_add_vertex(b)
-	_ghost_im.surface_add_vertex(b)
-	_ghost_im.surface_add_vertex(c)
-	_ghost_im.surface_add_vertex(c)
-	_ghost_im.surface_add_vertex(d)
-	_ghost_im.surface_add_vertex(d)
-	_ghost_im.surface_add_vertex(a)
+func _restyle_all() -> void:
+	_apply_view()
+	_build_grid()
+	_build_overlay()
 
-func _box(mn: Vector3, mx: Vector3) -> void:
+func _in_cells(x: float, z: float) -> bool:
+	var h := CELL * 0.5
+	for c in room_cells:
+		if absf(x - c.x) <= h and absf(z - c.z) <= h:
+			return true
+	return false
+
+func _walkable(x: float, z: float) -> bool:
+	var r := 0.22
+	return _in_cells(x, z) and _in_cells(x + r, z) and _in_cells(x - r, z) and _in_cells(x, z + r) and _in_cells(x, z - r)
+
+func _nav_toggle() -> void:
+	if nav_on:
+		nav_on = false
+		nav_spd = 0.0
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		cam.fov = 60.0
+		_apply_view()
+		_toast("снаружи · обзор орбитой", 0)
+		_refresh()
+		return
+	if room_cells.is_empty():
+		_toast("сначала поставь хотя бы один отсек", 2)
+		return
+	ghost_live = false
+	ghost_seed = ""
+	sel = -1
+	var spawn := room_cells[0]
+	nav_yaw = 0.0
+	if room_sockets.size() > 0 and (room_sockets[0] as Array).size() > 0:
+		var s: Dictionary = (room_sockets[0] as Array)[0]
+		var n: Vector3 = s["n"]
+		var c: Vector3 = s["center"]
+		var cand := Vector3(c.x - n.x * 1.4, 0.0, c.z - n.z * 1.4)
+		if _walkable(cand.x, cand.z):
+			spawn = cand
+			nav_yaw = atan2(-n.x, -n.z)
+	nav_pos = Vector3(spawn.x, 0.0, spawn.z)
+	nav_pitch = 0.0
+	nav_on = true
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	cam.fov = 75.0
+	_apply_view()
+	_toast("внутри · WASD идти, SHIFT бегом, V выйти", 1)
+	_refresh()
+
+func _nav_step(delta: float) -> void:
+	var f := 0.0
+	var s := 0.0
+	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
+		f += 1.0
+	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):
+		f -= 1.0
+	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
+		s += 1.0
+	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
+		s -= 1.0
+	var l := Vector2(f, s).length()
+	if l > 1.0:
+		f /= l
+		s /= l
+	var run := 1.75 if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0
+	var tgt := 1.35 * run
+	var sy := sin(nav_yaw)
+	var cy := cos(nav_yaw)
+	var wx := (sy * f + cy * s) * tgt
+	var wz := (cy * f - sy * s) * tgt
+	var nx := nav_pos.x + wx * delta
+	var nz := nav_pos.z + wz * delta
+	if _walkable(nx, nav_pos.z):
+		nav_pos.x = nx
+	if _walkable(nav_pos.x, nz):
+		nav_pos.z = nz
+	nav_spd = Vector2(wx, wz).length()
+	nav_zone = -1
+	for i in rooms.size():
+		var hit := false
+		for c in _cells_of_item(i):
+			if absf(nav_pos.x - c.x) <= CELL * 0.5 and absf(nav_pos.z - c.z) <= CELL * 0.5:
+				hit = true
+				break
+		if hit:
+			nav_zone = i
+			break
+	var cp := cos(nav_pitch)
+	var dir := Vector3(sin(nav_yaw) * cp, -sin(nav_pitch), cos(nav_yaw) * cp)
+	var eye := Vector3(nav_pos.x, nav_eye, nav_pos.z)
+	cam.global_position = eye
+	cam.look_at(eye + dir, Vector3(0.0, 1.0, 0.0))
+
+func _quad(im: ImmediateMesh, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	im.surface_add_vertex(a)
+	im.surface_add_vertex(b)
+	im.surface_add_vertex(b)
+	im.surface_add_vertex(c)
+	im.surface_add_vertex(c)
+	im.surface_add_vertex(d)
+	im.surface_add_vertex(d)
+	im.surface_add_vertex(a)
+
+func _box(im: ImmediateMesh, mn: Vector3, mx: Vector3) -> void:
 	var p: Array = [
 		Vector3(mn.x, mn.y, mn.z), Vector3(mx.x, mn.y, mn.z),
 		Vector3(mx.x, mn.y, mx.z), Vector3(mn.x, mn.y, mx.z),
@@ -408,46 +731,155 @@ func _box(mn: Vector3, mx: Vector3) -> void:
 		Vector3(mx.x, mx.y, mx.z), Vector3(mn.x, mx.y, mx.z)]
 	var es: Array = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]]
 	for e in es:
-		_ghost_im.surface_add_vertex(p[int(e[0])])
-		_ghost_im.surface_add_vertex(p[int(e[1])])
+		im.surface_add_vertex(p[int(e[0])])
+		im.surface_add_vertex(p[int(e[1])])
 
-func _cells(cells: PackedVector3Array, col: Color, y: float) -> void:
-	_ghost_im.surface_set_color(col)
+func _cells_draw(im: ImmediateMesh, cells: PackedVector3Array, col: Color, y: float) -> void:
+	im.surface_set_color(col)
 	var h := CELL * 0.5
 	for c in cells:
-		_quad(Vector3(c.x - h, c.y + y, c.z - h), Vector3(c.x + h, c.y + y, c.z - h),
+		_quad(im, Vector3(c.x - h, c.y + y, c.z - h), Vector3(c.x + h, c.y + y, c.z - h),
 			Vector3(c.x + h, c.y + y, c.z + h), Vector3(c.x - h, c.y + y, c.z + h))
 
-func _ports(arr: Array, xf: Transform3D, col: Color) -> void:
-	_ghost_im.surface_set_color(col)
+func _ports_draw(im: ImmediateMesh, arr: Array, xf: Transform3D, col: Color) -> void:
+	im.surface_set_color(col)
 	for s in arr:
 		var c: Vector3 = xf * s["center"]
 		var u: Vector3 = (xf.basis * s["u"]).normalized() * float(s["bw"])
 		var v: Vector3 = (xf.basis * s["v"]).normalized() * float(s["bh"])
-		_quad(c - u - v, c + u - v, c + u + v, c - u + v)
+		_quad(im, c - u - v, c + u - v, c + u + v, c - u + v)
 		var n: Vector3 = (xf.basis * s["n"]).normalized() * 0.35
-		_ghost_im.surface_add_vertex(c)
-		_ghost_im.surface_add_vertex(c + n)
+		im.surface_add_vertex(c)
+		im.surface_add_vertex(c + n)
+
+func _build_grid() -> void:
+	if _grid_mi == null:
+		return
+	var b := _bounds()
+	var mn: Vector3 = b[0]
+	var mx: Vector3 = b[1]
+	var cx := roundf((mn.x + mx.x) * 0.5 / CELL) * CELL
+	var cz := roundf((mn.z + mx.z) * 0.5 / CELL) * CELL
+	var reach := clampf(maxf(mx.x - mn.x, mx.z - mn.z) * 0.75 + 6.0, 9.0, 72.0)
+	var sig := "%.2f|%.2f|%.2f|%s" % [cx, cz, reach, Verf.pal]
+	if sig == _grid_sig and _grid_mi.mesh != null:
+		_grid_mi.visible = grid_on and not nav_on
+		return
+	_grid_sig = sig
+	var ext := int(ceil(reach / CELL))
+	var vp := PackedVector3Array()
+	var vc := PackedColorArray()
+	var c: Color = Verf.CORE
+	for i in range(-ext, ext + 1):
+		var tx := cx + float(i) * CELL
+		var tz := cz + float(i) * CELL
+		var major := (i % 5 == 0)
+		var k := 0.20 if major else 0.085
+		var fx := clampf(1.0 - absf(tx - cx) / reach, 0.0, 1.0)
+		var fz := clampf(1.0 - absf(tz - cz) / reach, 0.0, 1.0)
+		var colx := Color(c.r * k * fx, c.g * k * fx, c.b * k * fx, 1.0)
+		var colz := Color(c.r * k * fz, c.g * k * fz, c.b * k * fz, 1.0)
+		vp.append(Vector3(tx, 0.001, cz - reach))
+		vc.append(colx)
+		vp.append(Vector3(tx, 0.001, cz + reach))
+		vc.append(colx)
+		vp.append(Vector3(cx - reach, 0.001, tz))
+		vc.append(colz)
+		vp.append(Vector3(cx + reach, 0.001, tz))
+		vc.append(colz)
+	var ac := Color(c.r * 0.42, c.g * 0.42, c.b * 0.42, 1.0)
+	vp.append(Vector3(cx - reach, 0.002, cz))
+	vc.append(ac)
+	vp.append(Vector3(cx + reach, 0.002, cz))
+	vc.append(ac)
+	vp.append(Vector3(cx, 0.002, cz - reach))
+	vc.append(ac)
+	vp.append(Vector3(cx, 0.002, cz + reach))
+	vc.append(ac)
+	var arr: Array = []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = vp
+	arr[Mesh.ARRAY_COLOR] = vc
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arr)
+	_grid_mi.mesh = mesh
+	_grid_mi.visible = grid_on and not nav_on
+
+func _build_overlay() -> void:
+	_ov_im.clear_surfaces()
+	if not cells_on:
+		_ov_mi.visible = false
+		return
+	_ov_im.surface_begin(Mesh.PRIMITIVE_LINES)
+	for i in rooms.size():
+		_cells_draw(_ov_im, _cells_of_item(i), Color(0.10, 0.34, 0.42, 1.0), 0.015)
+		var inst: VerfRoom = rooms[i]
+		_ports_draw(_ov_im, room_sockets[i], inst.transform, Color(Verf.HOT.r * 0.5, Verf.HOT.g * 0.5, Verf.HOT.b * 0.5, 1.0))
+	_ov_im.surface_end()
+	_ov_mi.visible = not nav_on
 
 func _redraw() -> void:
 	_ghost_im.clear_surfaces()
+	if nav_on:
+		return
 	if ghost_live and ghost_seed != "" and has_cursor:
 		var base: Color = Verf.CORE if ghost_ok else Color(1.0, 0.25, 0.3)
 		var hotc: Color = Verf.HOT if ghost_ok else Color(1.0, 0.5, 0.5)
 		_ghost_im.surface_begin(Mesh.PRIMITIVE_LINES)
-		_cells(VerfLayout.cells_xf(ghost_cells, ghost_xf), Color(base.r * 0.5, base.g * 0.5, base.b * 0.5, 1.0), 0.02)
+		_cells_draw(_ghost_im, VerfLayout.cells_xf(ghost_cells, ghost_xf), Color(base.r * 0.5, base.g * 0.5, base.b * 0.5, 1.0), 0.02)
 		_ghost_im.surface_set_color(base)
 		var bmin: Vector3 = ghost_entry["bmin"]
 		var bmax: Vector3 = ghost_entry["bmax"]
-		_box(ghost_xf * bmin, ghost_xf * bmax)
-		_ports(ghost_sockets, ghost_xf, hotc)
+		_box(_ghost_im, ghost_xf * bmin, ghost_xf * bmax)
+		_ports_draw(_ghost_im, ghost_sockets, ghost_xf, hotc)
 		_ghost_im.surface_end()
 		return
 	if sel >= 0 and sel < rooms.size():
 		var inst: VerfRoom = rooms[sel]
 		_ghost_im.surface_begin(Mesh.PRIMITIVE_LINES)
-		_cells(_cells_of_item(sel), Color(0.25, 0.85, 1.0, 1.0), 0.03)
+		_cells_draw(_ghost_im, _cells_of_item(sel), Color(0.25, 0.85, 1.0, 1.0), 0.03)
+		var e: Dictionary = VerfLibrary.by_seed.get(String(layout.items[sel]["seed"]), {})
+		if not e.is_empty():
+			_ghost_im.surface_set_color(Color(0.20, 0.68, 0.80, 1.0))
+			_box(_ghost_im, inst.transform * e["bmin"], inst.transform * e["bmax"])
 		_ghost_im.surface_end()
+
+func _toast(msg: String, kind: int) -> void:
+	if _toastbox == null:
+		return
+	var l := Label.new()
+	l.text = msg
+	l.add_theme_font_override("font", _font)
+	l.add_theme_font_size_override("font_size", 11)
+	var c := Verf.HOT
+	if kind == 1:
+		c = Color(0.35, 1.0, 0.62)
+	elif kind == 2:
+		c = Color(1.0, 0.45, 0.5)
+	l.add_theme_color_override("font_color", c)
+	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	l.add_theme_constant_override("shadow_offset_x", 1)
+	l.add_theme_constant_override("shadow_offset_y", 1)
+	_toastbox.add_child(l)
+	_toasts.append({"l": l, "t": 3.0})
+	while _toasts.size() > 5:
+		var old: Dictionary = _toasts.pop_front()
+		if is_instance_valid(old["l"]):
+			old["l"].queue_free()
+
+func _toast_tick(delta: float) -> void:
+	var i := _toasts.size() - 1
+	while i >= 0:
+		var e: Dictionary = _toasts[i]
+		e["t"] = float(e["t"]) - delta
+		if float(e["t"]) <= 0.0:
+			if is_instance_valid(e["l"]):
+				e["l"].queue_free()
+			_toasts.remove_at(i)
+		elif float(e["t"]) < 0.6 and is_instance_valid(e["l"]):
+			var l: Label = e["l"]
+			l.modulate.a = clampf(float(e["t"]) / 0.6, 0.0, 1.0)
+		i -= 1
 
 func _label(t: String, size: int, c: Color) -> Label:
 	var l := Label.new()
@@ -457,15 +889,38 @@ func _label(t: String, size: int, c: Color) -> Label:
 	l.add_theme_color_override("font_color", c)
 	return l
 
-func _button(t: String, fn: Callable) -> Button:
+func _style(off: bool) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = Color(0.09, 0.03, 0.06, 0.95) if off else Color(0.30, 0.06, 0.12, 0.98)
+	s.border_color = Verf.CORE if off else Verf.HOT
+	s.set_border_width_all(1)
+	s.set_corner_radius_all(7)
+	s.content_margin_left = 8.0
+	s.content_margin_right = 8.0
+	s.content_margin_top = 6.0
+	s.content_margin_bottom = 6.0
+	return s
+
+func _button(t: String, fn: Callable, tip: String = "") -> Button:
 	var b := Button.new()
 	b.text = t
-	b.custom_minimum_size = Vector2(0, 32)
+	b.custom_minimum_size = Vector2(0, 30)
 	b.add_theme_font_override("font", _font)
-	b.add_theme_font_size_override("font_size", 11)
+	b.add_theme_font_size_override("font_size", 10)
 	b.add_theme_color_override("font_color", Verf.HOT)
+	b.tooltip_text = tip if tip != "" else t
+	b.add_theme_stylebox_override("normal", _sb_off)
+	b.add_theme_stylebox_override("hover", _sb_on)
+	b.add_theme_stylebox_override("pressed", _sb_on)
+	b.add_theme_stylebox_override("focus", _sb_on)
 	b.pressed.connect(fn)
 	return b
+
+func _paint(b: Button, on: bool) -> void:
+	if b == null:
+		return
+	b.add_theme_stylebox_override("normal", _sb_on if on else _sb_off)
+	b.add_theme_color_override("font_color", Verf.HOT if on else Color(0.72, 0.66, 0.70))
 
 func _slider(title: String, key: String, lo: float, hi: float) -> Control:
 	var box := VBoxContainer.new()
@@ -478,13 +933,39 @@ func _slider(title: String, key: String, lo: float, hi: float) -> Control:
 	s.step = 0.01
 	s.value = float(Verf.P.get(key, lo))
 	s.custom_minimum_size = Vector2(0, 18)
-	s.value_changed.connect(func(v):
-		Verf.P[key] = v
-		lab.text = "%s · %.2f" % [title, v]
-		_restyle_all())
+	s.tooltip_text = title
+	s.value_changed.connect(_on_slide.bind(key, lab, title))
 	box.add_child(s)
 	lab.text = "%s · %.2f" % [title, s.value]
 	return box
+
+func _on_slide(v: float, key: String, lab: Label, title: String) -> void:
+	Verf.P[key] = v
+	lab.text = "%s · %.2f" % [title, v]
+	if key == "inner":
+		inner_val = v
+	_restyle_all()
+
+func _on_eye(v: float) -> void:
+	nav_eye = v
+
+func _on_pal(k: String) -> void:
+	Verf.set_palette(k)
+	_grid_sig = ""
+	_restyle_all()
+	_refresh()
+	_toast("палитра · " + String(Verf.PALETTES[k]["n"]), 0)
+
+func _select(i: int) -> void:
+	sel = i
+	_refresh()
+
+func _delete(i: int) -> void:
+	sel = i
+	_remove_sel()
+
+func _exit() -> void:
+	exit_requested.emit()
 
 func _build_ui() -> void:
 	var mono := SystemFont.new()
@@ -492,6 +973,8 @@ func _build_ui() -> void:
 	_font = FontVariation.new()
 	_font.base_font = mono
 	_font.spacing_glyph = 1
+	_sb_off = _style(true)
+	_sb_on = _style(false)
 
 	var layer := CanvasLayer.new()
 	layer.layer = 8
@@ -507,18 +990,36 @@ func _build_ui() -> void:
 	_hud.add_theme_constant_override("shadow_offset_y", 1)
 	layer.add_child(_hud)
 
+	_hud2 = Label.new()
+	_hud2.position = Vector2(16, 32)
+	_hud2.add_theme_font_override("font", _font)
+	_hud2.add_theme_font_size_override("font_size", 10)
+	_hud2.add_theme_color_override("font_color", Color(0.66, 0.70, 0.80))
+	_hud2.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	_hud2.add_theme_constant_override("shadow_offset_x", 1)
+	_hud2.add_theme_constant_override("shadow_offset_y", 1)
+	layer.add_child(_hud2)
+
+	_toastbox = VBoxContainer.new()
+	_toastbox.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	_toastbox.offset_left = 16
+	_toastbox.offset_top = -150
+	_toastbox.offset_bottom = -16
+	_toastbox.add_theme_constant_override("separation", 3)
+	layer.add_child(_toastbox)
+
 	_ui = Control.new()
 	_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(_ui)
 
-	var panel := PanelContainer.new()
-	panel.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
-	panel.offset_left = -336
-	panel.offset_top = 10
-	panel.offset_bottom = -10
-	panel.offset_right = -10
-	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_panel = PanelContainer.new()
+	_panel.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	_panel.offset_left = -348
+	_panel.offset_top = 10
+	_panel.offset_bottom = -10
+	_panel.offset_right = -10
+	_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.043, 0.016, 0.035, 0.95)
 	sb.border_color = Verf.CORE
@@ -528,12 +1029,12 @@ func _build_ui() -> void:
 	sb.content_margin_right = 12.0
 	sb.content_margin_top = 12.0
 	sb.content_margin_bottom = 12.0
-	panel.add_theme_stylebox_override("panel", sb)
-	_ui.add_child(panel)
+	_panel.add_theme_stylebox_override("panel", sb)
+	_ui.add_child(_panel)
 
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	panel.add_child(scroll)
+	_panel.add_child(scroll)
 
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 8)
@@ -545,28 +1046,85 @@ func _build_ui() -> void:
 	_stat.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(_stat)
 
+	col.add_child(_label("ПРОСМОТР · M", 10, Color(0.62, 0.66, 0.75)))
+	_mode_row = HBoxContainer.new()
+	_mode_row.add_theme_constant_override("separation", 3)
+	for i in MODE_NAMES.size():
+		var b := _button(String(MODE_NAMES[i]), _set_mode.bind(i), String(MODE_NAMES[i]))
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_font_size_override("font_size", 9)
+		_mode_row.add_child(b)
+	col.add_child(_mode_row)
+
+	var vr := HBoxContainer.new()
+	vr.add_theme_constant_override("separation", 3)
+	var views: Array = [["ИЗО", 0], ["ФАС", 1], ["ПЛАН", 2]]
+	for v in views:
+		var b2 := _button(String(v[0]), _view_preset.bind(int(v[1])), "Вид · клавиша " + str(int(v[1]) + 1))
+		b2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b2.add_theme_font_size_override("font_size", 9)
+		vr.add_child(b2)
+	col.add_child(vr)
+
+	var tr := HBoxContainer.new()
+	tr.add_theme_constant_override("separation", 3)
+	_tg["grid"] = _button("СЕТКА · G", _set_grid.bind(not grid_on), "Сетка пола 0.6 м")
+	_tg["cells"] = _button("КЛЕТКИ · C", _set_cells.bind(not cells_on), "Клетки и рамы портов поверх сцены")
+	for k in ["grid", "cells"]:
+		var bt: Button = _tg[k]
+		bt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tr.add_child(bt)
+	col.add_child(tr)
+
+	_tg["nav"] = _button("ОТ 1-ГО ЛИЦА · V", _nav_toggle, "WASD — идти, SHIFT — бегом, V — выйти")
+	col.add_child(_tg["nav"])
+
+	var ebox := VBoxContainer.new()
+	ebox.add_theme_constant_override("separation", 2)
+	ebox.add_child(_label("ГЛАЗА, М", 9, Color(0.62, 0.66, 0.75)))
+	var es := HSlider.new()
+	es.min_value = 1.2
+	es.max_value = 1.95
+	es.step = 0.01
+	es.value = nav_eye
+	es.custom_minimum_size = Vector2(0, 18)
+	es.value_changed.connect(_on_eye)
+	ebox.add_child(es)
+	col.add_child(ebox)
+
+	var nr := HBoxContainer.new()
+	nr.add_theme_constant_override("separation", 3)
+	var bf := _button("К ВЫБРАННОМУ · F", _focus_sel, "Навести камеру на выбранный отсек")
+	bf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nr.add_child(bf)
+	var bh := _button("ВПИСАТЬ · H", _frame_all, "Показать всю раскладку")
+	bh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nr.add_child(bh)
+	col.add_child(nr)
+
 	col.add_child(_label("ПАЛИТРА", 10, Color(0.62, 0.66, 0.75)))
 	var pal := HBoxContainer.new()
 	pal.add_theme_constant_override("separation", 4)
 	for k in Verf.PAL_ORDER:
 		var kk := String(k)
-		var b := Button.new()
-		b.custom_minimum_size = Vector2(0, 26)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.add_theme_font_override("font", _font)
-		b.add_theme_font_size_override("font_size", 8)
+		var b3 := Button.new()
+		b3.custom_minimum_size = Vector2(0, 26)
+		b3.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b3.add_theme_font_override("font", _font)
+		b3.add_theme_font_size_override("font_size", 8)
 		var d: Dictionary = Verf.PALETTES[kk]
-		b.text = String(d["n"]).substr(0, 3)
-		b.add_theme_color_override("font_color", d["core"])
-		b.pressed.connect(func():
-			Verf.set_palette(kk)
-			_restyle_all()
-			_refresh())
-		pal.add_child(b)
+		b3.text = String(d["n"]).substr(0, 3)
+		b3.tooltip_text = String(d["n"])
+		b3.add_theme_color_override("font_color", d["core"])
+		b3.add_theme_stylebox_override("normal", _sb_off)
+		b3.add_theme_stylebox_override("hover", _sb_on)
+		b3.pressed.connect(_on_pal.bind(kk))
+		pal.add_child(b3)
 	col.add_child(pal)
 
 	col.add_child(_slider("ТОЛЩИНА", "width", 0.3, 3.0))
 	col.add_child(_slider("ЯРКОСТЬ", "neon", 0.2, 3.0))
+	col.add_child(_slider("ДЕТАЛИ", "inner", 0.0, 1.0))
 
 	col.add_child(_label("БИБЛИОТЕКА · " + VerfLibrary.info, 10, Color(0.62, 0.66, 0.75)))
 	_libbox = VBoxContainer.new()
@@ -580,30 +1138,38 @@ func _build_ui() -> void:
 
 	var acts := VBoxContainer.new()
 	acts.add_theme_constant_override("separation", 5)
-	acts.add_child(_button("СОХРАНИТЬ · CTRL+S", func(): _save()))
-	acts.add_child(_button("ПЕРЕЧИТАТЬ РАСКЛАДКУ", func(): _reload()))
-	acts.add_child(_button("ОЧИСТИТЬ СЦЕНУ", func(): _clear_all()))
-	acts.add_child(_button("В МЕНЮ", func(): exit_requested.emit()))
+	acts.add_child(_button("СОХРАНИТЬ · CTRL+S", _save, "Записать раскладку в res://data/layout.json"))
+	acts.add_child(_button("ПЕРЕЧИТАТЬ РАСКЛАДКУ", _reload, "Отбросить текущее и загрузить из файла"))
+	acts.add_child(_button("ОЧИСТИТЬ СЦЕНУ", _clear_all, "Убрать все поставленные отсеки"))
+	acts.add_child(_button("В МЕНЮ", _exit, "Выйти в главное меню"))
 	col.add_child(acts)
 
-	_hint = _label("ЛКМ — поставить · тяни — обзор · ПКМ — панорама\nR — поворот · Q — отмена · X — удалить · F — кадр · TAB — панель", 10, Color(0.55, 0.6, 0.7))
+	col.add_child(_label("УПРАВЛЕНИЕ", 10, Color(0.62, 0.66, 0.75)))
+	var hl := _label(HELP, 9, Color(0.55, 0.6, 0.7))
+	hl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(hl)
+
+	_hint = _label("выбери отсек в библиотеке — призрак пойдёт за курсором", 9, Color(0.5, 0.55, 0.65))
 	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(_hint)
 
 	for e in VerfLibrary.entries:
 		var ee: Dictionary = e
 		var sd := String(ee["seed"])
-		var b2 := Button.new()
-		b2.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b2.custom_minimum_size = Vector2(0, 44)
-		b2.add_theme_font_override("font", _font)
-		b2.add_theme_font_size_override("font_size", 10)
-		b2.add_theme_color_override("font_color", Verf.HOT)
+		var b4 := Button.new()
+		b4.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b4.custom_minimum_size = Vector2(0, 44)
+		b4.add_theme_font_override("font", _font)
+		b4.add_theme_font_size_override("font_size", 10)
+		b4.add_theme_color_override("font_color", Verf.HOT)
+		b4.add_theme_stylebox_override("normal", _sb_off)
+		b4.add_theme_stylebox_override("hover", _sb_on)
 		var dm: Vector3i = ee["dims"]
-		b2.text = "%s · %s\n%d×%d×%d кл · портов %d · %s" % [
+		b4.text = "%s · %s\n%d×%d×%d кл · портов %d · %s" % [
 			String(ee["name"]), sd, dm.x, dm.y, dm.z, int(ee["ports"]), String(ee["cls"])]
-		b2.pressed.connect(func(): _pick(sd))
-		_libbox.add_child(b2)
+		b4.tooltip_text = "Взять «%s» и ставить к портам · семя %s" % [String(ee["name"]), sd]
+		b4.pressed.connect(_pick.bind(sd))
+		_libbox.add_child(b4)
 
 func _refresh() -> void:
 	if _stat == null:
@@ -613,37 +1179,31 @@ func _refresh() -> void:
 		for s in room_sockets[i]:
 			if not _occupied(s["center"], i):
 				free_ports += 1
-	_stat.text = "отсеков %d · клеток %d · свободных портов %d" % [rooms.size(), room_cells.size(), free_ports]
-	if _hud:
-		var mode := "ОБЗОР"
-		if ghost_live:
-			mode = "ПРИЗРАК " + ghost_seed + (" · СТЫК " + ghost_snap if ghost_snap != "" else " · СВОБОДНО")
-			if not ghost_ok:
-				mode += " · ПЕРЕСЕЧЕНИЕ"
-		elif sel >= 0:
-			mode = "ВЫБРАН " + String(layout.items[sel]["seed"])
-		_hud.text = "РЕДАКТОР · " + mode
+	_stat.text = "отсеков %d · клеток %d · свободных портов %d\nпросмотр %s · сетка %s · клетки %s" % [
+		rooms.size(), room_cells.size(), free_ports,
+		String(MODE_NAMES[mode_ix]), "вкл" if grid_on else "выкл", "вкл" if cells_on else "выкл"]
+	if _mode_row:
+		for i in _mode_row.get_child_count():
+			_paint(_mode_row.get_child(i) as Button, i == mode_ix)
+	_paint(_tg.get("grid", null), grid_on)
+	_paint(_tg.get("cells", null), cells_on)
+	_paint(_tg.get("nav", null), nav_on)
 	for c in _placebox.get_children():
 		c.queue_free()
 	if layout.items.is_empty():
-		_placebox.add_child(_label("пусто · выбери отсек слева", 10, Color(0.5, 0.55, 0.65)))
+		_placebox.add_child(_label("пусто · выбери отсек из библиотеки", 10, Color(0.5, 0.55, 0.65)))
 	else:
 		for i in layout.items.size():
 			var idx := i
 			var it: Dictionary = layout.items[i]
 			var row := HBoxContainer.new()
 			row.add_theme_constant_override("separation", 4)
-			var b := _button(String(it["seed"]), func():
-				sel = idx
-				_refresh())
+			var b := _button(String(it["seed"]), _select.bind(idx), "Выбрать отсек №%d" % (idx + 1))
 			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			if i == sel:
-				b.add_theme_color_override("font_color", Verf.CORE)
+			_paint(b, i == sel)
 			row.add_child(b)
-			var x := _button("✕", func():
-				sel = idx
-				_remove_sel())
-			x.custom_minimum_size = Vector2(32, 32)
+			var x := _button("✕", _delete.bind(idx), "Удалить этот отсек")
+			x.custom_minimum_size = Vector2(32, 30)
 			row.add_child(x)
 			_placebox.add_child(row)
