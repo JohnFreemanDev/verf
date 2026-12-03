@@ -381,8 +381,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				var k := dist * 0.0016
 				focus.x -= cos(yaw) * mm2.relative.x * k
 				focus.z += sin(yaw) * mm2.relative.x * k
-				focus.x += sin(yaw) * mm2.relative.y * k
-				focus.z += cos(yaw) * mm2.relative.y * k
+				focus.x -= sin(yaw) * mm2.relative.y * k
+				focus.z -= cos(yaw) * mm2.relative.y * k
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
