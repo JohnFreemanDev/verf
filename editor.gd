@@ -5,6 +5,7 @@ signal exit_requested
 const CELL: float = 0.6
 const SNAP_RADIUS: float = 3.2
 const DRAG_PX: float = 6.0
+const PICK_R: float = 0.45
 const MODE_NAMES: Array = ["ПАНЦИРЬ", "ТЕЛО", "КАРКАС"]
 const HELP: String = "ЛКМ — поставить / выбрать · тяни — обзор · ПКМ — панорама\nколесо — масштаб · 1 2 3 — изо / фас / план\nM — режим · G — сетка · C — клетки · V — внутрь\nD — отстыковка: возьми отсек ЛКМ и тяни · R — поворот\nQ — отмена / вернуть · X — удалить · F — к выбранному\nH — вписать всё · Ctrl+S — сохранить · TAB — панель · Esc — меню"
 
@@ -20,6 +21,7 @@ var layout: VerfLayout
 var rooms: Array = []
 var room_sockets: Array = []
 var room_cells: PackedVector3Array = PackedVector3Array()
+var room_cell_list: Array = []
 
 var ghost_seed: String = ""
 var ghost_entry: Dictionary = {}
@@ -38,6 +40,7 @@ var has_cursor: bool = false
 var _carry: Dictionary = {}
 var detach_arm: bool = false
 var _hover: int = -1
+var _near: float = -1.0
 
 var mode_ix: int = 0
 var grid_on: bool = true
@@ -174,6 +177,7 @@ func _process(delta: float) -> void:
 		cam.look_at(focus, Vector3(0.0, 1.0, 0.0))
 		_update_cursor()
 	_hover = -1
+	_near = -1.0
 	if detach_arm and not ghost_live and has_cursor and not nav_on:
 		_hover = _pick_at_cursor()
 	for r in rooms:
@@ -215,7 +219,13 @@ func _hud_tick() -> void:
 	elif not _carry.is_empty():
 		_hud2.text = "тяни куда надо · отпусти ЛКМ — поставить · R — повернуть · Q — вернуть"
 	elif detach_arm:
-		_hud2.text = "ЛКМ по отсеку — взять и тяни · ПКМ или Q — выйти из отстыковки"
+		var t := "ЛКМ по отсеку — взять и тяни · ПКМ или Q — выйти"
+		if _hover < 0:
+			if _near >= 0.0:
+				t += " · до клетки %.2f м (порог %.2f)" % [_near, PICK_R]
+			else:
+				t += " · клеток в сцене нет"
+		_hud2.text = t
 	elif ghost_live:
 		_hud2.text = "ЛКМ — поставить · R — повернуть · Q — снять призрак"
 	elif sel >= 0:
@@ -384,28 +394,46 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 
 func _cells_of_item(i: int) -> PackedVector3Array:
+	if i >= 0 and i < room_cell_list.size():
+		var mine: PackedVector3Array = room_cell_list[i]
+		if not mine.is_empty():
+			return mine
 	if i < 0 or i >= layout.items.size():
 		return PackedVector3Array()
 	var sd := String(layout.items[i]["seed"])
 	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
 	return VerfLayout.cells_xf(VerfLibrary.cells_of(e), VerfLayout.xf_of(layout.items[i]))
 
+func _deck_y(i: int) -> float:
+	if i >= 0 and i < rooms.size():
+		var n: Node = rooms[i]
+		if is_instance_valid(n) and n is Node3D:
+			return (n as Node3D).transform.origin.y
+	if i >= 0 and i < layout.items.size():
+		var p: Vector3 = layout.items[i]["pos"]
+		return p.y
+	return 0.0
+
 func _pick_at_cursor() -> int:
 	if cam == null:
 		return -1
 	var best := -1
-	var bd := 0.45
+	var bd := PICK_R
+	_near = 1e9
 	for i in rooms.size():
-		if i >= layout.items.size():
-			break
-		var it: Dictionary = layout.items[i]
-		var pp: Vector3 = it["pos"]
-		var hit := _ray_at(pp.y)
-		for c in _cells_of_item(i):
+		var cells := _cells_of_item(i)
+		if cells.is_empty():
+			continue
+		var hit := _ray_at(_deck_y(i))
+		for c in cells:
 			var d := Vector2(c.x - hit.x, c.z - hit.z).length()
+			if d < _near:
+				_near = d
 			if d < bd:
 				bd = d
 				best = i
+	if _near > 1e8:
+		_near = -1.0
 	return best
 
 func _click() -> void:
@@ -457,15 +485,17 @@ func _detach_at(i: int) -> bool:
 		return false
 	var sd := String(layout.items[i]["seed"])
 	var xf := VerfLayout.xf_of(layout.items[i])
+	var inst0: Node = rooms[i]
+	if is_instance_valid(inst0) and inst0 is Node3D:
+		xf = (inst0 as Node3D).transform
 	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
 	if e.is_empty():
 		_toast("семя " + sd + " не найдено в библиотеке", 2)
 		return false
-	var inst: Node = rooms[i]
 	rooms.remove_at(i)
 	layout.remove_at(i)
-	if is_instance_valid(inst):
-		inst.queue_free()
+	if is_instance_valid(inst0):
+		inst0.queue_free()
 	sel = -1
 	_hover = -1
 	_reindex()
@@ -621,6 +651,7 @@ func _spawn(sd: String, xf: Transform3D, announce: bool) -> bool:
 func _reindex() -> void:
 	room_sockets = []
 	room_cells = PackedVector3Array()
+	room_cell_list = []
 	for i in rooms.size():
 		var inst: VerfRoom = rooms[i]
 		var arr: Array = []
@@ -632,8 +663,16 @@ func _reindex() -> void:
 			d["v"] = (inst.transform.basis * s["v"]).normalized()
 			arr.append(d)
 		room_sockets.append(arr)
+		var mine := PackedVector3Array()
 		for c in inst.cells_world():
-			room_cells.append(inst.transform * c)
+			var w: Vector3 = inst.transform * c
+			room_cells.append(w)
+			mine.append(w)
+		if mine.is_empty():
+			mine = VerfLayout.cells_xf(VerfLibrary.cells_of(VerfLibrary.by_seed.get(String(layout.items[i]["seed"]), {})), inst.transform)
+			for w in mine:
+				room_cells.append(w)
+		room_cell_list.append(mine)
 
 func _remove_sel() -> void:
 	if sel < 0 or sel >= rooms.size():
@@ -715,7 +754,7 @@ func _frame_all() -> void:
 	dist = clampf(maxf(mx.x - mn.x, mx.z - mn.z) * 1.5 + 4.0, 5.0, 160.0)
 
 func _focus_sel() -> void:
-	if sel < 0 or sel >= layout.items.size():
+	if sel < 0 or sel >= rooms.size():
 		_frame_all()
 		return
 	var cells := _cells_of_item(sel)
@@ -875,7 +914,7 @@ func _nav_step(delta: float) -> void:
 		nav_pos.z = nz
 	nav_spd = Vector2(wx, wz).length()
 	nav_zone = -1
-	for i in rooms.size():
+	for i in room_cell_list.size():
 		var hit := false
 		for c in _cells_of_item(i):
 			if absf(nav_pos.x - c.x) <= CELL * 0.5 and absf(nav_pos.z - c.z) <= CELL * 0.5:
