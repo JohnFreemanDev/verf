@@ -146,6 +146,9 @@ func _ready() -> void:
 	_build_ui()
 
 	if layout.load_file():
+		var lowered := _level_deck()
+		if lowered > 0:
+			_toast("на палубу опущено отсеков: " + str(lowered), 1)
 		for i in layout.items.size():
 			var it: Dictionary = layout.items[i]
 			_spawn(String(it["seed"]), VerfLayout.xf_of(it), false)
@@ -233,6 +236,28 @@ func _update_cursor() -> void:
 		return
 	cursor = o + n * t
 	has_cursor = true
+
+func _ray_at(y: float) -> Vector3:
+	if cam == null:
+		return cursor
+	var o := cam.project_ray_origin(_mouse)
+	var n := cam.project_ray_normal(_mouse)
+	if absf(n.y) < 1e-4:
+		return cursor
+	var t := (y - o.y) / n.y
+	if t <= 0.0 or t > 600.0:
+		return cursor
+	return o + n * t
+
+func _level_deck() -> int:
+	var n := 0
+	for it in layout.items:
+		var d: Dictionary = it
+		var p: Vector3 = d["pos"]
+		if absf(p.y) > 0.001:
+			d["pos"] = Vector3(p.x, 0.0, p.z)
+			n += 1
+	return n
 
 func _input(event: InputEvent) -> void:
 	if not nav_on:
@@ -366,13 +391,18 @@ func _cells_of_item(i: int) -> PackedVector3Array:
 	return VerfLayout.cells_xf(VerfLibrary.cells_of(e), VerfLayout.xf_of(layout.items[i]))
 
 func _pick_at_cursor() -> int:
-	if not has_cursor:
+	if cam == null:
 		return -1
 	var best := -1
 	var bd := 0.45
 	for i in rooms.size():
+		if i >= layout.items.size():
+			break
+		var it: Dictionary = layout.items[i]
+		var pp: Vector3 = it["pos"]
+		var hit := _ray_at(pp.y)
 		for c in _cells_of_item(i):
-			var d := Vector2(c.x - cursor.x, c.z - cursor.z).length()
+			var d := Vector2(c.x - hit.x, c.z - hit.z).length()
 			if d < bd:
 				bd = d
 				best = i
@@ -651,6 +681,9 @@ func _save() -> void:
 func _reload() -> void:
 	_clear_all()
 	if layout.load_file():
+		var lowered := _level_deck()
+		if lowered > 0:
+			_toast("на палубу опущено отсеков: " + str(lowered), 1)
 		for i in layout.items.size():
 			var it: Dictionary = layout.items[i]
 			_spawn(String(it["seed"]), VerfLayout.xf_of(it), false)

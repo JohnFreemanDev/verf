@@ -62,7 +62,9 @@ func load_file(path: String = PATH) -> bool:
 static func snap(a_center: Vector3, a_n: Vector3, b_center: Vector3, b_n: Vector3) -> Transform3D:
 	var rot := atan2(-a_n.x, -a_n.z) - atan2(b_n.x, b_n.z)
 	var basis := Basis(Vector3(0.0, 1.0, 0.0), rot)
-	return Transform3D(basis, a_center - basis * b_center)
+	var o := a_center - basis * b_center
+	o.y = 0.0
+	return Transform3D(basis, o)
 
 static func overlaps(cand: PackedVector3Array, existing: PackedVector3Array) -> bool:
 	for c in cand:
