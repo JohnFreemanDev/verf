@@ -7,7 +7,6 @@ const SNAP_RADIUS: float = 3.2
 const DRAG_PX: float = 6.0
 const PICK_R: float = 0.45
 const CACHE_FILE: String = "user://verf_room_cache.res"
-const CACHE_DIR: String = "user://verf_room_cache"
 const SPARE_MAX: int = 6
 const FIT_TOL: float = 0.3
 const MODE_NAMES: Array = ["ПАНЦИРЬ", "ТЕЛО", "КАРКАС"]
@@ -25,7 +24,6 @@ var layout: VerfLayout
 var placed: Array = []
 var _uid: int = 0
 var _spare: Dictionary = {}
-var _slot_seed: String = ""
 var room_sockets: Array = []
 var room_cells: PackedVector3Array = PackedVector3Array()
 var _undo: Array = []
@@ -151,7 +149,6 @@ func _ready() -> void:
 	add_child(_ghost_mi)
 
 	layout = VerfLayout.new()
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CACHE_DIR))
 
 	var lib := VerfLibrary.load_lib()
 	if not bool(lib["ok"]):
@@ -747,50 +744,9 @@ func _place() -> void:
 	var act := "переставлен " if moved else "поставлен "
 	_toast(act + sd + (" · стык " + snap_desc if snap_desc != "" else " · свободно"), 1)
 
-func _copy_file(from: String, to: String) -> bool:
-	if not FileAccess.file_exists(from):
-		return false
-	var fi := FileAccess.open(from, FileAccess.READ)
-	if fi == null:
-		return false
-	var bytes := fi.get_buffer(fi.get_length())
-	fi.close()
-	var fo := FileAccess.open(to, FileAccess.WRITE)
-	if fo == null:
-		return false
-	fo.store_buffer(bytes)
-	fo.close()
-	return true
-
-func _cache_slot(sd: String) -> String:
-	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
-	var p := String(e.get("path", sd))
-	return CACHE_DIR + "/" + p.md5_text() + ".res"
-
-func _cache_prepare(sd: String) -> void:
-	if _slot_seed == sd:
-		return
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CACHE_DIR))
-	if _copy_file(_cache_slot(sd), CACHE_FILE):
-		ResourceLoader.load(CACHE_FILE, "", ResourceLoader.CACHE_MODE_REPLACE)
-		_slot_seed = sd
-	else:
-		if FileAccess.file_exists(CACHE_FILE):
-			DirAccess.remove_absolute(ProjectSettings.globalize_path(CACHE_FILE))
-		_slot_seed = ""
-
-func _cache_store(sd: String) -> void:
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CACHE_DIR))
-	if _copy_file(CACHE_FILE, _cache_slot(sd)):
-		_slot_seed = sd
-
-func _cache_drop(sd: String) -> void:
-	var p := _cache_slot(sd)
-	if FileAccess.file_exists(p):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+func _drop_cache_file() -> void:
 	if FileAccess.file_exists(CACHE_FILE):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(CACHE_FILE))
-	_slot_seed = ""
 
 func _node_aabb(inst: Node) -> AABB:
 	var mi: Node = inst.get("_mi")
@@ -871,31 +827,33 @@ func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 			return p
 	var wmin: Vector3 = e["bmin"]
 	var wmax: Vector3 = e["bmax"]
+	var want_cells: int = VerfLibrary.cells_of(e).size()
 	var path := String(e["path"])
-	_cache_prepare(sd)
-	var inst := VerfRoom.new()
-	var r := inst.load_mesh(path)
-	if not bool(r["ok"]):
-		_toast("отсек не собрался: " + String(r["why"]), 2)
-		inst.queue_free()
-		return {}
-	var box := _node_aabb(inst)
-	if not _fits(box, wmin, wmax):
-		push_warning("[ВЕРФЬ] кэш отдал чужой меш для " + sd + " · " + _fmt_box(box) + " вместо " + _fmt_want(wmin, wmax) + " — пересобираю")
-		inst.queue_free()
-		_cache_drop(sd)
+	var inst: VerfRoom = null
+	var box := AABB()
+	var good := false
+	for attempt in 2:
+		_drop_cache_file()
 		inst = VerfRoom.new()
-		r = inst.load_mesh(path)
+		var r := inst.load_mesh(path)
 		if not bool(r["ok"]):
+			_toast("отсек не собрался: " + String(r["why"]), 2)
 			inst.queue_free()
 			return {}
 		box = _node_aabb(inst)
-		if not _fits(box, wmin, wmax):
-			_toast("меш " + sd + " не совпал с библиотекой: %s вместо %s — не ставлю" % [
-				_fmt_box(box), _fmt_want(wmin, wmax)], 2)
-			inst.queue_free()
-			return {}
-	_cache_store(sd)
+		var got: int = inst.cells_world().size()
+		var cells_ok: bool = got == 0 or want_cells == 0 or got == want_cells
+		if _fits(box, wmin, wmax) and cells_ok:
+			good = true
+			break
+		push_warning("[ВЕРФЬ] чужой меш для " + sd + " · попытка " + str(attempt + 1) +
+			" · габарит " + _fmt_box(box) + " вместо " + _fmt_want(wmin, wmax) +
+			" · клеток " + str(got) + "/" + str(want_cells))
+		inst.queue_free()
+		inst = null
+	if not good or inst == null:
+		_toast("меш " + sd + " не совпал с библиотекой — не ставлю", 2)
+		return {}
 	var cells := PackedVector3Array()
 	for c in inst.cells_world():
 		cells.append(xf * c)
