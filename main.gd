@@ -1,7 +1,7 @@
 extends Node
 
 const GameScript := preload("res://game.gd")
-const EditorScript := preload("res://editor.gd")
+const RoomEditor := preload("res://editor.gd")
 
 enum St { MENU, PLAY, PAUSE, EDIT }
 
@@ -161,7 +161,7 @@ func start_editor() -> void:
 	busy.visible = true
 	await get_tree().process_frame
 	var t0 := Time.get_ticks_msec()
-	var e := EditorScript.new()
+	var e := RoomEditor.new()
 	e.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(e)
 	print("[ВЕРФЬ] редактор: ", Time.get_ticks_msec() - t0, " мс")
