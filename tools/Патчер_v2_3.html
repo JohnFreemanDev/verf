@@ -948,16 +948,10 @@ if(!restore()){
 S.projects.forEach(p=>{p.lib=p.lib||[];p.views=p.views&&p.views.length?p.views:[{id:uid(),n:'все',q:'',filter:'all',sort:'order'}];S.hist[p.id]=S.hist[p.id]||[]});
 setMute(S.muted);
 refresh();
-</script>
-<script>
-/* патч: патч-скрипт */
-try{
 /* ВЕРФЬ+ v2 · превью-подсистема, проверка JS, запекание, карта, пачка */
 (function(){
 if(window.__verf2)return;window.__verf2=1;
 const q=id=>document.getElementById(id);
-['bBake','bMap','bBatch'].forEach(id=>{const e=q(id);if(e)e.remove()});
-const om=q('pmX');if(om){const m=om.closest('.modal');if(m)m.remove()}
 const st=document.createElement('style');
 st.textContent='#pvbar{flex-wrap:wrap}#pvbar select{width:auto;padding:5px 8px;font-size:9.5px}'+
 '.pvstat{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;padding:4px 9px;border-radius:12px;border:1px solid var(--line);color:var(--dim);white-space:nowrap}'+
@@ -1205,7 +1199,6 @@ bBake.onclick=bake;bMap.onclick=()=>{open('map');SND.out()};bBatch.onclick=()=>{
 renderBar();
 toast('ВЕРФЬ+ v2 · превью чинится по содержимому, консоль и ошибки видны','good');
 })();
-}catch(e){console.error("patch",e)}
 </script>
 </body>
 </html>
