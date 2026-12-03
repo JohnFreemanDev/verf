@@ -7,8 +7,9 @@ const CELL: float = 0.6
 const SNAP_RADIUS: float = 3.2
 const DRAG_PX: float = 6.0
 const PICK_R: float = 0.45
+const CACHE_FILE: String = "user://verf_room_cache.res"
 const MODE_NAMES: Array = ["ПАНЦИРЬ", "ТЕЛО", "КАРКАС"]
-const HELP: String = "ЛКМ — поставить / выбрать · тяни — обзор · ПКМ — панорама\nколесо — масштаб · 1 2 3 — изо / фас / план\nM — режим · G — сетка · C — клетки · V — внутрь\nD — отстыковка: возьми отсек ЛКМ и тяни · R — поворот\nQ — отмена / вернуть · X — удалить · F — к выбранному\nH — вписать всё · Ctrl+S — сохранить · TAB — панель · Esc — меню"
+const HELP: String = "ЛКМ — поставить / выбрать · тяни — обзор · ПКМ — панорама\nколесо — масштаб · 1 2 3 — изо / фас / план\nM — режим · G — сетка · C — клетки · V — внутрь\nD — отстыковка: возьми отсек ЛКМ и тяни · R — поворот\nQ — отмена / вернуть · X — удалить · F — к выбранному\nCtrl+Z — отменить · H — вписать всё · Ctrl+S — сохранить\nTAB — панель · Esc — меню"
 
 var boot_error: String = ""
 
@@ -23,6 +24,7 @@ var placed: Array = []
 var _uid: int = 0
 var room_sockets: Array = []
 var room_cells: PackedVector3Array = PackedVector3Array()
+var _undo: Array = []
 
 var ghost_seed: String = ""
 var ghost_entry: Dictionary = {}
@@ -239,21 +241,18 @@ func _hud_tick() -> void:
 	if nav_on:
 		_hud2.text = "X %.1f  Z %.1f  ·  %.1f м/с  ·  отсек %d  ·  V — выйти" % [nav_pos.x, nav_pos.z, nav_spd, nav_zone]
 	elif not _carry.is_empty():
-		_hud2.text = "тяни куда надо · отпусти ЛКМ — поставить · R — повернуть · Q — вернуть"
+		_hud2.text = "тяни · отпусти ЛКМ — поставить · R — повернуть · Q — вернуть"
 	elif detach_arm:
 		var t := "ЛКМ по отсеку — взять и тяни · ПКМ или Q — выйти"
-		if hover_uid < 0:
-			if _near >= 0.0:
-				t += " · до клетки %.2f м (порог %.2f)" % [_near, PICK_R]
-			else:
-				t += " · клеток в сцене нет"
+		if hover_uid < 0 and _near >= 0.0:
+			t += " · до клетки %.2f м" % _near
 		_hud2.text = t
 	elif ghost_live:
 		_hud2.text = "ЛКМ — поставить · R — повернуть · Q — снять призрак"
 	elif sel_uid >= 0:
-		_hud2.text = "D — отстыковать · X — удалить · F — камера к отсеку"
+		_hud2.text = "D — отстыковать · X — удалить · F — камера · Ctrl+Z — отмена"
 	else:
-		_hud2.text = "ЛКМ — выбрать · тяни — обзор · D — отстыковка · V — внутрь"
+		_hud2.text = "ЛКМ — выбрать · тяни — обзор · D — отстыковка · Ctrl+Z — отмена"
 
 func _update_cursor() -> void:
 	has_cursor = false
@@ -305,6 +304,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		var kk := event as InputEventKey
 		if kk.ctrl_pressed and kk.physical_keycode == KEY_S:
 			_save()
+			get_viewport().set_input_as_handled()
+			return
+		if kk.ctrl_pressed and kk.physical_keycode == KEY_Z:
+			_do_undo()
 			get_viewport().set_input_as_handled()
 			return
 		match kk.physical_keycode:
@@ -450,6 +453,65 @@ func _click() -> void:
 		_toast("выбран " + String(r["seed"]) + " · D — нести", 0)
 	_refresh()
 
+func _push_undo(kind: String, data: Dictionary) -> void:
+	data["kind"] = kind
+	_undo.append(data)
+	while _undo.size() > 40:
+		_undo.pop_front()
+
+func _pop_undo(kind: String, sd: String) -> void:
+	if _undo.is_empty():
+		return
+	var u: Dictionary = _undo[_undo.size() - 1]
+	if String(u["kind"]) == kind and String(u.get("seed", "")) == sd:
+		_undo.pop_back()
+
+func _do_undo() -> void:
+	if _undo.is_empty():
+		_toast("отменять нечего", 2)
+		return
+	var u: Dictionary = _undo.pop_back()
+	var k := String(u["kind"])
+	var sd := String(u.get("seed", ""))
+	if k == "place":
+		var p := _rec(int(u["uid"]))
+		if not p.is_empty():
+			_drop(p)
+			if sel_uid == int(u["uid"]):
+				sel_uid = -1
+		_toast("отменена постановка " + sd, 0)
+	elif k == "move":
+		var p2 := _rec(int(u["uid"]))
+		if not p2.is_empty():
+			_drop(p2)
+		_carry = {}
+		ghost_live = false
+		ghost_seed = ""
+		detach_arm = false
+		var back := _spawn(sd, u["xf"])
+		if not back.is_empty():
+			sel_uid = int(back["uid"])
+		_toast("перенос отменён · " + sd + " на прежнем месте", 0)
+	elif k == "detach" or k == "delete":
+		_carry = {}
+		ghost_live = false
+		ghost_seed = ""
+		detach_arm = false
+		var rec := _spawn(sd, u["xf"])
+		if not rec.is_empty():
+			sel_uid = int(rec["uid"])
+		_toast("возвращён " + sd, 0)
+	elif k == "clear":
+		var list: Array = u["list"]
+		for it in list:
+			_spawn(String(it["seed"]), it["xf"])
+		_toast("восстановлено отсеков: " + str(list.size()), 0)
+	_reindex()
+	_build_grid()
+	_build_overlay()
+	_apply_view()
+	_refresh()
+
 func _carry_restore() -> void:
 	if _carry.is_empty():
 		return
@@ -461,6 +523,7 @@ func _carry_restore() -> void:
 	ghost_snap = ""
 	detach_arm = false
 	if not _spawn(sd, xf).is_empty():
+		_pop_undo("detach", sd)
 		_reindex()
 		_build_grid()
 		_build_overlay()
@@ -497,6 +560,7 @@ func _detach_rec(p: Dictionary) -> bool:
 	if e.is_empty():
 		_toast("семя " + sd + " не найдено в библиотеке", 2)
 		return false
+	_push_undo("detach", {"seed": sd, "xf": xf})
 	_drop(p)
 	sel_uid = -1
 	hover_uid = -1
@@ -630,31 +694,63 @@ func _place() -> void:
 	var sd := ghost_seed
 	var snap_desc := ghost_snap
 	var moved := not _carry.is_empty()
+	var from_xf: Transform3D = _carry["xf"] if moved else Transform3D()
 	var rec := _spawn(sd, ghost_xf)
-	if not rec.is_empty():
-		_carry = {}
-		detach_arm = false
-		ghost_live = false
-		ghost_seed = ""
-		sel_uid = int(rec["uid"])
-		_reindex()
-		_build_grid()
-		_build_overlay()
-		_apply_view()
-		_refresh()
-		var act := "переставлен " if moved else "поставлен "
-		_toast(act + sd + (" · стык " + snap_desc if snap_desc != "" else " · свободно"), 1)
+	if rec.is_empty():
+		return
+	if moved:
+		_pop_undo("detach", sd)
+		_push_undo("move", {"seed": sd, "xf": from_xf, "uid": int(rec["uid"])})
+	else:
+		_push_undo("place", {"seed": sd, "uid": int(rec["uid"])})
+	_carry = {}
+	detach_arm = false
+	ghost_live = false
+	ghost_seed = ""
+	sel_uid = int(rec["uid"])
+	_reindex()
+	_build_grid()
+	_build_overlay()
+	_apply_view()
+	_refresh()
+	var act := "переставлен " if moved else "поставлен "
+	_toast(act + sd + (" · стык " + snap_desc if snap_desc != "" else " · свободно"), 1)
+
+func _drop_cache_file() -> void:
+	if FileAccess.file_exists(CACHE_FILE):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(CACHE_FILE))
 
 func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
 	if e.is_empty():
+		_toast("семени " + sd + " нет в библиотеке", 2)
 		return {}
+	var want_cells: int = VerfLibrary.cells_of(e).size()
+	var want_ports: int = VerfLibrary.sockets_of(e).size()
+	var path := String(e["path"])
 	var inst := VerfRoom.new()
-	var r := inst.load_mesh(String(e["path"]))
+	var r := inst.load_mesh(path)
 	if not bool(r["ok"]):
 		_toast("отсек не собрался: " + String(r["why"]), 2)
 		inst.queue_free()
 		return {}
+	var got_cells: int = inst.cells_world().size()
+	var got_ports: int = inst.sockets().size()
+	if got_cells != want_cells or got_ports != want_ports:
+		_toast("подмена " + sd + ": клеток %d/%d · портов %d/%d — сброс кэша" % [got_cells, want_cells, got_ports, want_ports], 2)
+		inst.queue_free()
+		_drop_cache_file()
+		inst = VerfRoom.new()
+		r = inst.load_mesh(path)
+		if not bool(r["ok"]):
+			inst.queue_free()
+			return {}
+		got_cells = inst.cells_world().size()
+		got_ports = inst.sockets().size()
+		if got_cells != want_cells or got_ports != want_ports:
+			_toast("отсек " + sd + " не совпал с библиотекой — не ставлю", 2)
+			inst.queue_free()
+			return {}
 	add_child(inst)
 	_uid += 1
 	inst.name = "Room_" + sd + "_" + str(_uid)
@@ -662,8 +758,6 @@ func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 	var cells := PackedVector3Array()
 	for c in inst.cells_world():
 		cells.append(xf * c)
-	if cells.is_empty():
-		cells = VerfLayout.cells_xf(VerfLibrary.cells_of(e), xf)
 	var socks: Array = []
 	for s in inst.sockets():
 		var d: Dictionary = s.duplicate()
@@ -699,12 +793,23 @@ func _reindex() -> void:
 		for c in cells:
 			room_cells.append(c)
 
+func _snapshot() -> Array:
+	var out: Array = []
+	for p in placed:
+		var n: Node = p["node"]
+		if is_instance_valid(n):
+			out.append({"seed": String(p["seed"]), "xf": (n as Node3D).transform})
+	return out
+
 func _delete_uid(uid: int) -> void:
 	var p := _rec(uid)
 	if p.is_empty():
 		_toast("нечего удалять — выбери отсек", 2)
 		return
 	var sd := String(p["seed"])
+	var n: Node = p["node"]
+	var xf: Transform3D = (n as Node3D).transform if is_instance_valid(n) else Transform3D()
+	_push_undo("delete", {"seed": sd, "xf": xf})
 	_drop(p)
 	if sel_uid == uid:
 		sel_uid = -1
@@ -714,9 +819,12 @@ func _delete_uid(uid: int) -> void:
 	_build_grid()
 	_build_overlay()
 	_refresh()
-	_toast("удалён " + sd, 2)
+	_toast("удалён " + sd + " · Ctrl+Z вернёт", 2)
 
 func _clear_all() -> void:
+	var snap := _snapshot()
+	if snap.size() > 0:
+		_push_undo("clear", {"list": snap})
 	_carry = {}
 	detach_arm = false
 	ghost_live = false
@@ -730,16 +838,12 @@ func _clear_all() -> void:
 	_build_grid()
 	_build_overlay()
 	_refresh()
-	_toast("сцена очищена", 2)
 
 func _sync_layout() -> void:
 	layout.clear()
-	for p in placed:
-		var n: Node = p["node"]
-		if not is_instance_valid(n):
-			continue
-		var xf: Transform3D = (n as Node3D).transform
-		layout.add(String(p["seed"]), xf.origin, xf.basis.get_euler().y)
+	for it in _snapshot():
+		var xf: Transform3D = it["xf"]
+		layout.add(String(it["seed"]), xf.origin, xf.basis.get_euler().y)
 
 func _save() -> void:
 	if not _carry.is_empty():
@@ -1143,7 +1247,7 @@ func _toast(msg: String, kind: int) -> void:
 	l.add_theme_constant_override("shadow_offset_x", 1)
 	l.add_theme_constant_override("shadow_offset_y", 1)
 	_toastbox.add_child(l)
-	_toasts.append({"l": l, "t": 3.0})
+	_toasts.append({"l": l, "t": 3.6})
 	while _toasts.size() > 5:
 		var old: Dictionary = _toasts.pop_front()
 		if is_instance_valid(old["l"]):
@@ -1286,7 +1390,7 @@ func _build_ui() -> void:
 	_toastbox = VBoxContainer.new()
 	_toastbox.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	_toastbox.offset_left = 16
-	_toastbox.offset_top = -150
+	_toastbox.offset_top = -160
 	_toastbox.offset_bottom = -16
 	_toastbox.add_theme_constant_override("separation", 3)
 	layer.add_child(_toastbox)
@@ -1389,6 +1493,9 @@ func _build_ui() -> void:
 	nr.add_child(bh)
 	col.add_child(nr)
 
+	_tg["undo"] = _button("ОТМЕНИТЬ · CTRL+Z", _do_undo, "Откатить последнее действие с раскладкой")
+	col.add_child(_tg["undo"])
+
 	col.add_child(_label("ПАЛИТРА", 10, Color(0.62, 0.66, 0.75)))
 	var pal := HBoxContainer.new()
 	pal.add_theme_constant_override("separation", 4)
@@ -1474,6 +1581,7 @@ func _refresh() -> void:
 		_stat.text += "\nнесу " + String(_carry["seed"]) + " · Q — вернуть"
 	elif detach_arm:
 		_stat.text += "\nотстыковка взведена · тяни отсек ЛКМ"
+	_stat.text += "\nотмен в запасе: " + str(_undo.size())
 	if _mode_row:
 		for i in _mode_row.get_child_count():
 			_paint(_mode_row.get_child(i) as Button, i == mode_ix)
@@ -1481,6 +1589,10 @@ func _refresh() -> void:
 	_paint(_tg.get("cells", null), cells_on)
 	_paint(_tg.get("nav", null), nav_on)
 	_paint(_tg.get("detach", null), detach_arm or not _carry.is_empty())
+	var ub: Button = _tg.get("undo", null)
+	if ub != null:
+		ub.disabled = _undo.is_empty()
+		_paint(ub, not _undo.is_empty())
 	_clear_box(_placebox)
 	if placed.is_empty():
 		_placebox.add_child(_label("пусто · выбери отсек из библиотеки", 10, Color(0.5, 0.55, 0.65)))
