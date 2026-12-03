@@ -11,7 +11,7 @@ const CACHE_FILE: String = "user://verf_room_cache.res"
 const SPARE_MAX: int = 6
 const FIT_TOL: float = 0.3
 const MODE_NAMES: Array = ["ПАНЦИРЬ", "ТЕЛО", "КАРКАС"]
-const HELP: String = "ЛКМ — поставить / выбрать · тяни — обзор · ПКМ — панорама\nколесо — масштаб · 1 2 3 — изо / фас / план\nM — режим · G — сетка · C — клетки · V — внутрь\nD — отстыковка: возьми отсек ЛКМ и тяни · R — поворот\nQ — отмена / вернуть · X — удалить · F — к выбранному\nCtrl+Z — отменить · H — вписать всё · Ctrl+S — сохранить\nTAB — панель · Esc — меню"
+const HELP: String = "ЛКМ — поставить / выбрать · тяни — обзор · ПКМ — панорама\nколесо — масштаб · 1 2 3 — изо / фас / план\nM — режим · G — сетка · C — клетки · V — внутрь\nD — отстыковка: возьми отсек ЛКМ и тяни\nR — следующий стык · T — автостык · Q — отмена / вернуть\nX — удалить · F — к выбранному · H — вписать всё\nCtrl+Z — отменить · Ctrl+S — сохранить · TAB — панель · Esc — меню"
 
 var boot_error: String = ""
 
@@ -41,6 +41,10 @@ var ghost_rot: float = 0.0
 var ghost_ok: bool = true
 var ghost_snap: String = ""
 var ghost_live: bool = false
+
+var snap_list: Array = []
+var snap_ix: int = -1
+var snap_sig: String = ""
 
 var sel_uid: int = -1
 var hover_uid: int = -1
@@ -221,9 +225,14 @@ func _hud_tick() -> void:
 	var s := "РЕДАКТОР · " + String(MODE_NAMES[mode_ix])
 	if nav_on:
 		s += " · ВНУТРИ"
-	elif not _carry.is_empty():
-		s += " · НЕСУ " + ghost_seed
-		s += (" · СТЫК " + ghost_snap) if ghost_snap != "" else " · СВОБОДНО"
+	elif not _carry.is_empty() or ghost_live:
+		s += (" · НЕСУ " if not _carry.is_empty() else " · ПРИЗРАК ") + ghost_seed
+		if ghost_snap != "":
+			s += " · СТЫК " + ghost_snap
+			if snap_list.size() > 1:
+				s += " · " + (str(snap_ix + 1) if snap_ix >= 0 else "АВТО") + "/" + str(snap_list.size())
+		else:
+			s += " · СВОБОДНО"
 		if not ghost_ok:
 			s += " · ПЕРЕСЕЧЕНИЕ"
 	elif detach_arm:
@@ -231,11 +240,6 @@ func _hud_tick() -> void:
 		var hr := _rec(hover_uid)
 		if not hr.is_empty():
 			s += " · ВОЗЬМУ " + String(hr["seed"])
-	elif ghost_live:
-		s += " · ПРИЗРАК " + ghost_seed
-		s += (" · СТЫК " + ghost_snap) if ghost_snap != "" else " · СВОБОДНО"
-		if not ghost_ok:
-			s += " · ПЕРЕСЕЧЕНИЕ"
 	else:
 		var sr := _rec(sel_uid)
 		if not sr.is_empty():
@@ -246,14 +250,14 @@ func _hud_tick() -> void:
 	if nav_on:
 		_hud2.text = "X %.1f  Z %.1f  ·  %.1f м/с  ·  отсек %d  ·  V — выйти" % [nav_pos.x, nav_pos.z, nav_spd, nav_zone]
 	elif not _carry.is_empty():
-		_hud2.text = "тяни · отпусти ЛКМ — поставить · R — повернуть · Q — вернуть"
+		_hud2.text = "тяни · отпусти ЛКМ — поставить · R — другой стык · T — авто · Q — вернуть"
 	elif detach_arm:
 		var t := "ЛКМ по отсеку — взять и тяни · ПКМ или Q — выйти"
 		if hover_uid < 0 and _near >= 0.0:
 			t += " · до клетки %.2f м" % _near
 		_hud2.text = t
 	elif ghost_live:
-		_hud2.text = "ЛКМ — поставить · R — повернуть · Q — снять призрак"
+		_hud2.text = "ЛКМ — поставить · R — другой стык (" + str(snap_list.size()) + ") · T — авто · Q — снять"
 	elif sel_uid >= 0:
 		_hud2.text = "D — отстыковать · X — удалить · F — камера · Ctrl+Z — отмена"
 	else:
@@ -331,6 +335,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				_detach_toggle()
 				get_viewport().set_input_as_handled()
 				return
+			KEY_R:
+				_cycle_snap()
+				get_viewport().set_input_as_handled()
+				return
+			KEY_T:
+				_auto_snap()
+				get_viewport().set_input_as_handled()
+				return
 			KEY_M:
 				_set_mode((mode_ix + 1) % MODE_NAMES.size())
 				return
@@ -355,12 +367,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			KEY_F:
 				_focus_sel()
-				return
-			KEY_R:
-				if not nav_on:
-					ghost_rot += PI * 0.5
-					ghost_snap = ""
-					_toast("поворот %.0f°" % fposmod(rad_to_deg(ghost_rot), 360.0), 0)
 				return
 			KEY_Q:
 				if not nav_on:
@@ -390,10 +396,16 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			dist = clampf(dist * 0.9, 0.6, 160.0)
+			if ghost_live and snap_list.size() > 1:
+				_cycle_snap()
+			else:
+				dist = clampf(dist * 0.9, 0.6, 160.0)
 			return
 		if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			dist = clampf(dist * 1.1, 0.6, 160.0)
+			if ghost_live and snap_list.size() > 1:
+				_cycle_snap_back()
+			else:
+				dist = clampf(dist * 1.1, 0.6, 160.0)
 			return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
@@ -529,6 +541,8 @@ func _carry_restore() -> void:
 	ghost_live = false
 	ghost_seed = ""
 	ghost_snap = ""
+	snap_ix = -1
+	snap_list = []
 	detach_arm = false
 	if rec.is_empty():
 		rec = _spawn(sd, xf)
@@ -606,9 +620,12 @@ func _detach_rec(p: Dictionary) -> bool:
 	ghost_snap = ""
 	ghost_ok = true
 	ghost_live = true
+	snap_ix = -1
+	snap_sig = ""
+	snap_list = []
 	_carry = {"seed": sd, "xf": xf, "rec": p}
 	_refresh()
-	_toast("взял " + sd + " · тяни и отпусти · Q — вернуть", 1)
+	_toast("взял " + sd + " · R — вариант стыка · Q — вернуть", 1)
 	return true
 
 func _detach_uid(uid: int) -> void:
@@ -640,6 +657,8 @@ func _cancel() -> void:
 		ghost_live = false
 		ghost_seed = ""
 		ghost_snap = ""
+		snap_ix = -1
+		snap_list = []
 		_toast("призрак снят", 0)
 	else:
 		sel_uid = -1
@@ -661,8 +680,11 @@ func _pick(sd: String) -> void:
 	ghost_bmax = e["bmax"]
 	ghost_rot = 0.0
 	ghost_live = true
+	snap_ix = -1
+	snap_sig = ""
+	snap_list = []
 	sel_uid = -1
-	_toast("призрак · " + sd + " · ЛКМ ставит", 0)
+	_toast("призрак · " + sd + " · R листает стыки", 0)
 	_refresh()
 
 func _occupied(a: Vector3, skip_uid: int) -> bool:
@@ -675,16 +697,55 @@ func _occupied(a: Vector3, skip_uid: int) -> bool:
 				return true
 	return false
 
+func _cycle_snap() -> void:
+	if nav_on:
+		return
+	if not ghost_live:
+		_toast("сначала возьми отсек из библиотеки или отстыкуй · D", 2)
+		return
+	if snap_list.is_empty():
+		ghost_rot += PI * 0.5
+		_toast("стыков рядом нет · поворот %.0f°" % fposmod(rad_to_deg(ghost_rot), 360.0), 0)
+		return
+	var n := snap_list.size()
+	snap_ix = (1 if snap_ix < 0 else snap_ix + 1) % n
+	_update_ghost()
+	_redraw()
+	_hud_tick()
+	_refresh()
+	_toast("стык " + str(snap_ix + 1) + "/" + str(n) + " · " + String(snap_list[snap_ix]["desc"]), 0)
+
+func _cycle_snap_back() -> void:
+	if nav_on or not ghost_live or snap_list.is_empty():
+		return
+	var n := snap_list.size()
+	snap_ix = (n - 1 if snap_ix < 0 else snap_ix - 1 + n) % n
+	_update_ghost()
+	_redraw()
+	_hud_tick()
+	_refresh()
+	_toast("стык " + str(snap_ix + 1) + "/" + str(n) + " · " + String(snap_list[snap_ix]["desc"]), 0)
+
+func _auto_snap() -> void:
+	if not ghost_live:
+		_toast("призрака нет — листать нечего", 2)
+		return
+	snap_ix = -1
+	_update_ghost()
+	_redraw()
+	_hud_tick()
+	_refresh()
+	_toast("стык снова выбирается автоматически", 0)
+
 func _update_ghost() -> void:
 	if not ghost_live or ghost_seed == "":
 		return
 	if not has_cursor:
 		ghost_ok = false
 		return
-	var best_xf := Transform3D()
+	var cands: Array = []
+	var best_auto: Dictionary = {}
 	var best_score := 1e18
-	var best_desc := ""
-	var found := false
 	for p in placed:
 		var arr: Array = p["sockets"]
 		for ai in arr.size():
@@ -694,25 +755,45 @@ func _update_ghost() -> void:
 				continue
 			if _occupied(ac, int(p["uid"])):
 				continue
-			for b in ghost_sockets:
+			for bi in ghost_sockets.size():
+				var b: Dictionary = ghost_sockets[bi]
 				var xf := VerfLayout.snap(ac, a["n"], b["center"], b["n"])
 				var c := xf * ghost_center
 				var score := Vector2(c.x - cursor.x, c.z - cursor.z).length()
+				var cand := {
+					"xf": xf,
+					"key": str(p["uid"]) + ":" + str(ai) + ":" + str(bi),
+					"desc": String(p["seed"]) + ":" + String(a["d"]) + " → " + String(b["d"]),
+					"port": ac
+				}
+				cands.append(cand)
 				if score < best_score:
 					best_score = score
-					best_xf = xf
-					best_desc = "%s:%s → %s" % [String(p["seed"]), String(a["d"]), String(b["d"])]
-					found = true
-	if found:
-		ghost_xf = best_xf
-		ghost_snap = best_desc
+					best_auto = cand
+	cands.sort_custom(func(x, y): return String(x["key"]) < String(y["key"]))
+	var sig := ""
+	for c in cands:
+		sig += String(c["key"]) + "|"
+	if sig != snap_sig:
+		snap_sig = sig
+		if snap_ix >= cands.size():
+			snap_ix = -1
+	snap_list = cands
+	var chosen: Dictionary = {}
+	if snap_ix >= 0 and snap_ix < cands.size():
+		chosen = cands[snap_ix]
+	elif not best_auto.is_empty():
+		chosen = best_auto
+	if not chosen.is_empty():
+		ghost_xf = chosen["xf"]
+		ghost_snap = String(chosen["desc"])
 	else:
 		var gx := roundf(cursor.x / CELL) * CELL
 		var gz := roundf(cursor.z / CELL) * CELL
 		ghost_xf = Transform3D(Basis(Vector3(0.0, 1.0, 0.0), ghost_rot), Vector3(gx, 0.0, gz))
 		ghost_snap = ""
-	var cand := VerfLayout.cells_xf(ghost_cells, ghost_xf)
-	ghost_ok = not VerfLayout.overlaps(cand, room_cells)
+	var cand_cells := VerfLayout.cells_xf(ghost_cells, ghost_xf)
+	ghost_ok = not VerfLayout.overlaps(cand_cells, room_cells)
 
 func _place() -> void:
 	if not ghost_ok:
@@ -736,6 +817,9 @@ func _place() -> void:
 	detach_arm = false
 	ghost_live = false
 	ghost_seed = ""
+	snap_ix = -1
+	snap_sig = ""
+	snap_list = []
 	sel_uid = int(rec["uid"])
 	_reindex()
 	_build_grid()
@@ -954,6 +1038,8 @@ func _clear_all() -> void:
 	detach_arm = false
 	ghost_live = false
 	ghost_seed = ""
+	snap_ix = -1
+	snap_list = []
 	for p in placed.duplicate():
 		_drop(p)
 	placed = []
@@ -1327,12 +1413,28 @@ func _redraw() -> void:
 	if nav_on:
 		return
 	if ghost_live and ghost_seed != "" and has_cursor:
+		var carrying := not _carry.is_empty()
 		var base: Color = Verf.CORE if ghost_ok else Color(1.0, 0.25, 0.3)
 		var hotc: Color = Verf.HOT if ghost_ok else Color(1.0, 0.5, 0.5)
-		if not _carry.is_empty():
+		if carrying:
 			base = Color(1.0, 0.72, 0.28) if ghost_ok else Color(1.0, 0.25, 0.3)
 			hotc = Color(1.0, 0.90, 0.62) if ghost_ok else Color(1.0, 0.5, 0.5)
 		_ghost_im.surface_begin(Mesh.PRIMITIVE_LINES)
+		if snap_list.size() > 1:
+			var shown := 0
+			for i in snap_list.size():
+				if i == snap_ix:
+					continue
+				if shown >= 8:
+					break
+				shown += 1
+				var cx: Transform3D = snap_list[i]["xf"]
+				_ghost_im.surface_set_color(Color(0.30, 0.26, 0.14, 1.0))
+				_box(_ghost_im, cx * ghost_bmin, cx * ghost_bmax)
+				var pc: Vector3 = snap_list[i]["port"]
+				_ghost_im.surface_set_color(Color(0.55, 0.45, 0.20, 1.0))
+				_ghost_im.surface_add_vertex(pc + Vector3(0, 0.02, 0))
+				_ghost_im.surface_add_vertex(pc + Vector3(0, 0.55, 0))
 		_cells_draw(_ghost_im, VerfLayout.cells_xf(ghost_cells, ghost_xf), Color(base.r * 0.5, base.g * 0.5, base.b * 0.5, 1.0), 0.02)
 		_ghost_im.surface_set_color(base)
 		_box(_ghost_im, ghost_xf * ghost_bmin, ghost_xf * ghost_bmax)
@@ -1345,7 +1447,7 @@ func _redraw() -> void:
 			d["v"] = (ghost_xf.basis * s["v"]).normalized()
 			gs.append(d)
 		_ports_draw(_ghost_im, gs, hotc)
-		if not _carry.is_empty():
+		if carrying:
 			var old: Transform3D = _carry["xf"]
 			_ghost_im.surface_set_color(Color(0.42, 0.34, 0.20, 1.0))
 			_box(_ghost_im, old * ghost_bmin, old * ghost_bmax)
@@ -1626,6 +1728,20 @@ func _build_ui() -> void:
 	_tg["detach"] = _button("ОТСТЫКОВАТЬ И НЕСТИ · D", _detach_toggle, "Взвести отстыковку: возьми отсек ЛКМ и тяни в сторону")
 	col.add_child(_tg["detach"])
 
+	col.add_child(_label("СТЫКОВКА", 10, Color(0.62, 0.66, 0.75)))
+	var sr2 := HBoxContainer.new()
+	sr2.add_theme_constant_override("separation", 3)
+	_tg["snap"] = _button("ДРУГОЙ СТЫК · R", _cycle_snap, "Листает все допустимые варианты крепления. Колесо мыши тоже листает, пока призрак в руке")
+	_tg["snap"].size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sr2.add_child(_tg["snap"])
+	_tg["autosnap"] = _button("АВТО · T", _auto_snap, "Вернуть автоматический выбор ближайшего стыка")
+	_tg["autosnap"].custom_minimum_size = Vector2(84, 30)
+	sr2.add_child(_tg["autosnap"])
+	col.add_child(sr2)
+	_tg["snapinfo"] = _label("призрака нет", 9, Color(0.62, 0.66, 0.75))
+	_tg["snapinfo"].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(_tg["snapinfo"])
+
 	var nr := HBoxContainer.new()
 	nr.add_theme_constant_override("separation", 3)
 	var bf := _button("К ВЫБРАННОМУ · F", _focus_sel, "Навести камеру на выбранный отсек")
@@ -1732,10 +1848,28 @@ func _refresh() -> void:
 	_paint(_tg.get("cells", null), cells_on)
 	_paint(_tg.get("nav", null), nav_on)
 	_paint(_tg.get("detach", null), detach_arm or not _carry.is_empty())
+	_paint(_tg.get("snap", null), snap_ix >= 0)
+	_paint(_tg.get("autosnap", null), ghost_live and snap_ix < 0 and snap_list.size() > 0)
+	var si: Label = _tg.get("snapinfo", null)
+	if si != null:
+		if not ghost_live:
+			si.text = "призрака нет · возьми отсек из библиотеки"
+		elif snap_list.is_empty():
+			si.text = "стыков рядом нет · R крутит блок на 90°"
+		elif snap_ix >= 0:
+			si.text = "вариант " + str(snap_ix + 1) + " из " + str(snap_list.size()) + " · " + String(snap_list[snap_ix]["desc"])
+		else:
+			si.text = "авто · вариантов " + str(snap_list.size()) + " · " + ghost_snap
 	var ub: Button = _tg.get("undo", null)
 	if ub != null:
 		ub.disabled = _undo.is_empty()
 		_paint(ub, not _undo.is_empty())
+	var sb2: Button = _tg.get("snap", null)
+	if sb2 != null:
+		sb2.disabled = not ghost_live
+	var ab: Button = _tg.get("autosnap", null)
+	if ab != null:
+		ab.disabled = not ghost_live or snap_list.is_empty()
 	_clear_box(_placebox)
 	if placed.is_empty():
 		_placebox.add_child(_label("пусто · выбери отсек из библиотеки", 10, Color(0.5, 0.55, 0.65)))
