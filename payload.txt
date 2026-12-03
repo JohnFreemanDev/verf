@@ -88,6 +88,8 @@ var _mode_row: HBoxContainer
 var _tg: Dictionary = {}
 var _sb_off: StyleBoxFlat
 var _sb_on: StyleBoxFlat
+var _sb_off_h: StyleBoxFlat
+var _sb_on_h: StyleBoxFlat
 
 func _ready() -> void:
 	name = "Editor"
@@ -292,6 +294,21 @@ func _level_deck() -> int:
 	return n
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		var k0 := event as InputEventKey
+		if k0.physical_keycode == KEY_TAB:
+			if _ui:
+				_ui.visible = not _ui.visible
+			get_viewport().set_input_as_handled()
+			return
+		if k0.ctrl_pressed and k0.physical_keycode == KEY_Z:
+			_do_undo()
+			get_viewport().set_input_as_handled()
+			return
+		if k0.ctrl_pressed and k0.physical_keycode == KEY_S:
+			_save()
+			get_viewport().set_input_as_handled()
+			return
 	if not nav_on:
 		return
 	if event is InputEventMouseMotion:
@@ -303,14 +320,6 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kk := event as InputEventKey
-		if kk.ctrl_pressed and kk.physical_keycode == KEY_S:
-			_save()
-			get_viewport().set_input_as_handled()
-			return
-		if kk.ctrl_pressed and kk.physical_keycode == KEY_Z:
-			_do_undo()
-			get_viewport().set_input_as_handled()
-			return
 		match kk.physical_keycode:
 			KEY_V:
 				_nav_toggle()
@@ -324,10 +333,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_set_mode((mode_ix + 1) % MODE_NAMES.size())
 				return
 			KEY_G:
-				_set_grid(not grid_on)
+				_toggle_grid()
 				return
 			KEY_C:
-				_set_cells(not cells_on)
+				_toggle_cells()
 				return
 			KEY_1:
 				_view_preset(0)
@@ -358,11 +367,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_DELETE, KEY_X:
 				if not nav_on:
 					_delete_uid(sel_uid)
-				return
-			KEY_TAB:
-				if _ui:
-					_ui.visible = not _ui.visible
-				get_viewport().set_input_as_handled()
 				return
 		return
 	if nav_on:
@@ -970,8 +974,16 @@ func _set_mode(i: int) -> void:
 	_refresh()
 	_toast("просмотр · " + String(MODE_NAMES[mode_ix]), 0)
 
+func _toggle_grid() -> void:
+	_set_grid(not grid_on)
+
+func _toggle_cells() -> void:
+	_set_cells(not cells_on)
+
 func _set_grid(v: bool) -> void:
 	grid_on = v
+	_grid_sig = ""
+	_build_grid()
 	if _grid_mi:
 		_grid_mi.visible = v and not nav_on
 	_refresh()
@@ -1305,11 +1317,17 @@ func _label(t: String, size: int, c: Color) -> Label:
 	l.add_theme_color_override("font_color", c)
 	return l
 
-func _style(off: bool) -> StyleBoxFlat:
+func _style(off: bool, hot: bool) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
-	s.bg_color = Color(0.09, 0.03, 0.06, 0.95) if off else Color(0.30, 0.06, 0.12, 0.98)
-	s.border_color = Verf.CORE if off else Verf.HOT
-	s.set_border_width_all(1)
+	if off:
+		s.bg_color = Color(0.13, 0.05, 0.09, 0.96) if hot else Color(0.09, 0.03, 0.06, 0.95)
+		s.border_color = Color(0.75, 0.30, 0.36) if hot else Color(0.55, 0.20, 0.26)
+	else:
+		s.bg_color = Color(0.42, 0.10, 0.17, 0.98) if hot else Color(0.30, 0.06, 0.12, 0.98)
+		s.border_color = Verf.HOT
+		s.set_border_width_all(2)
+	if off:
+		s.set_border_width_all(1)
 	s.set_corner_radius_all(7)
 	s.content_margin_left = 8.0
 	s.content_margin_right = 8.0
@@ -1326,9 +1344,9 @@ func _button(t: String, fn: Callable, tip: String = "") -> Button:
 	b.add_theme_color_override("font_color", Verf.HOT)
 	b.tooltip_text = tip if tip != "" else t
 	b.add_theme_stylebox_override("normal", _sb_off)
-	b.add_theme_stylebox_override("hover", _sb_on)
-	b.add_theme_stylebox_override("pressed", _sb_on)
-	b.add_theme_stylebox_override("focus", _sb_on)
+	b.add_theme_stylebox_override("hover", _sb_off_h)
+	b.add_theme_stylebox_override("pressed", _sb_on_h)
+	b.add_theme_stylebox_override("focus", _sb_off_h)
 	b.pressed.connect(fn)
 	return b
 
@@ -1336,6 +1354,8 @@ func _paint(b: Button, on: bool) -> void:
 	if b == null:
 		return
 	b.add_theme_stylebox_override("normal", _sb_on if on else _sb_off)
+	b.add_theme_stylebox_override("hover", _sb_on_h if on else _sb_off_h)
+	b.add_theme_stylebox_override("focus", _sb_on_h if on else _sb_off_h)
 	b.add_theme_color_override("font_color", Verf.HOT if on else Color(0.72, 0.66, 0.70))
 
 func _slider(title: String, key: String, lo: float, hi: float) -> Control:
@@ -1390,8 +1410,10 @@ func _build_ui() -> void:
 	_font = FontVariation.new()
 	_font.base_font = mono
 	_font.spacing_glyph = 1
-	_sb_off = _style(true)
-	_sb_on = _style(false)
+	_sb_off = _style(true, false)
+	_sb_off_h = _style(true, true)
+	_sb_on = _style(false, false)
+	_sb_on_h = _style(false, true)
 
 	var layer := CanvasLayer.new()
 	layer.layer = 8
@@ -1485,8 +1507,8 @@ func _build_ui() -> void:
 
 	var tr := HBoxContainer.new()
 	tr.add_theme_constant_override("separation", 3)
-	_tg["grid"] = _button("СЕТКА · G", _set_grid.bind(not grid_on), "Сетка пола 0.6 м")
-	_tg["cells"] = _button("КЛЕТКИ · C", _set_cells.bind(not cells_on), "Клетки и рамы портов поверх сцены")
+	_tg["grid"] = _button("СЕТКА · G", _toggle_grid, "Сетка пола 0.6 м")
+	_tg["cells"] = _button("КЛЕТКИ · C", _toggle_cells, "Клетки и рамы портов поверх сцены")
 	for k in ["grid", "cells"]:
 		var bt: Button = _tg[k]
 		bt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1541,7 +1563,7 @@ func _build_ui() -> void:
 		b3.tooltip_text = String(d["n"])
 		b3.add_theme_color_override("font_color", d["core"])
 		b3.add_theme_stylebox_override("normal", _sb_off)
-		b3.add_theme_stylebox_override("hover", _sb_on)
+		b3.add_theme_stylebox_override("hover", _sb_off_h)
 		b3.pressed.connect(_on_pal.bind(kk))
 		pal.add_child(b3)
 	col.add_child(pal)
@@ -1587,7 +1609,7 @@ func _build_ui() -> void:
 		b4.add_theme_font_size_override("font_size", 10)
 		b4.add_theme_color_override("font_color", Verf.HOT)
 		b4.add_theme_stylebox_override("normal", _sb_off)
-		b4.add_theme_stylebox_override("hover", _sb_on)
+		b4.add_theme_stylebox_override("hover", _sb_off_h)
 		var dm: Vector3i = ee["dims"]
 		b4.text = "%s · %s\n%d×%d×%d кл · портов %d · %s" % [
 			String(ee["name"]), sd, dm.x, dm.y, dm.z, int(ee["ports"]), String(ee["cls"])]
