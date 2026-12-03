@@ -13,10 +13,10 @@ static func _v3(a: Variant) -> Vector3:
 	return Verf.v3(a)
 
 static func _xf(gd: Dictionary) -> Transform3D:
-	return Transform3D(Basis(Vector3.UP, float(gd.get("rot", 0.0))), _v3(gd.get("off", [0, 0, 0])))
+	return Transform3D(Basis(Vector3(0.0, 1.0, 0.0), float(gd.get("rot", 0.0))), _v3(gd.get("off", [0, 0, 0])))
 
-static func path_for(seed: String) -> String:
-	var safe := seed.replace("/", "_").replace("\\", "_").replace(":", "_")
+static func path_for(sd: String) -> String:
+	var safe := sd.replace("/", "_").replace("\\", "_").replace(":", "_")
 	return ROOM_DIR + "/" + safe + ".mesh.json"
 
 static func load_lib(path: String = LIB_PATH) -> Dictionary:
@@ -52,6 +52,7 @@ static func load_lib(path: String = LIB_PATH) -> Dictionary:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(ROOM_DIR))
 	var wrote := 0
 	var uniq := 0
+	var nonav := 0
 	for r in rooms:
 		if typeof(r) != TYPE_DICTIONARY:
 			continue
@@ -59,42 +60,36 @@ static func load_lib(path: String = LIB_PATH) -> Dictionary:
 		if typeof(d.get("parts", null)) != TYPE_ARRAY:
 			continue
 		var e := _entry(d)
-		var seed := String(e["seed"])
-		if seed.is_empty():
+		var sd := String(e["seed"])
+		if sd.is_empty():
 			continue
-		if by_seed.has(seed):
-			seed = seed + "-" + str(uniq)
+		if by_seed.has(sd):
+			sd = sd + "-" + str(uniq)
 			uniq += 1
-			e["seed"] = seed
-		var p := path_for(seed)
+			e["seed"] = sd
+		var p := path_for(sd)
 		var body := JSON.stringify(d)
-		var bytes := body.to_utf8_buffer().size()
-		var need := true
-		if FileAccess.file_exists(p):
-			var g := FileAccess.open(p, FileAccess.READ)
-			if g != null:
-				need = int(g.get_length()) != bytes
-				g.close()
-		if need:
-			var o := FileAccess.open(p, FileAccess.WRITE)
-			if o != null:
-				o.store_string(body)
-				o.close()
-				wrote += 1
+		var o := FileAccess.open(p, FileAccess.WRITE)
+		if o != null:
+			o.store_string(body)
+			o.close()
+			wrote += 1
 		e["path"] = p
+		if int(e["cells"]) == 0:
+			nonav += 1
 		entries.append(e)
-		by_seed[seed] = e
+		by_seed[sd] = e
 
 	res["ok"] = not entries.is_empty()
 	res["count"] = entries.size()
 	if not res["ok"]:
 		res["why"] = "ни один отсек не разобран"
-	info = "отсеков %d · распаковано %d" % [entries.size(), wrote]
+	info = "отсеков %d · записано %d%s" % [entries.size(), wrote, (" · без nav %d" % nonav) if nonav > 0 else ""]
 	return res
 
 static func _entry(d: Dictionary) -> Dictionary:
 	var meta: Dictionary = d.get("meta", {}) if typeof(d.get("meta", null)) == TYPE_DICTIONARY else {}
-	var seed := String(d.get("seed", meta.get("seed", "")))
+	var sd := String(d.get("seed", meta.get("seed", "")))
 	var nav: Array = d.get("nav", []) if typeof(d.get("nav", null)) == TYPE_ARRAY else []
 	var groups: Array = d.get("groups", []) if typeof(d.get("groups", null)) == TYPE_ARRAY else []
 	var cells := 0
@@ -108,8 +103,8 @@ static func _entry(d: Dictionary) -> Dictionary:
 	var bb: Dictionary = d.get("bbox", {}) if typeof(d.get("bbox", null)) == TYPE_DICTIONARY else {}
 	var sz: Vector3 = _v3(bb.get("size", [1, 1, 1]))
 	return {
-		"seed": seed,
-		"name": String(d.get("name", seed)),
+		"seed": sd,
+		"name": String(d.get("name", sd)),
 		"reg": String(d.get("reg", "—")),
 		"arch": String(d.get("arch", "straight")),
 		"cls": String(d.get("cls", "—")),
@@ -128,6 +123,8 @@ static func sockets_of(e: Dictionary) -> Array:
 	var raw: Dictionary = e["raw"]
 	var groups: Array = raw.get("groups", [])
 	var nav: Array = raw.get("nav", [])
+	if groups.is_empty():
+		groups = [{"rot": 0.0, "off": [0, 0, 0]}]
 	for gi in groups.size():
 		if gi >= nav.size():
 			continue
@@ -156,6 +153,8 @@ static func cells_of(e: Dictionary) -> PackedVector3Array:
 	var raw: Dictionary = e["raw"]
 	var groups: Array = raw.get("groups", [])
 	var nav: Array = raw.get("nav", [])
+	if groups.is_empty():
+		groups = [{"rot": 0.0, "off": [0, 0, 0]}]
 	for gi in groups.size():
 		if gi >= nav.size():
 			continue
@@ -172,5 +171,5 @@ static func cells_of(e: Dictionary) -> PackedVector3Array:
 
 static func center_of(e: Dictionary) -> Vector3:
 	if e.is_empty():
-		return Vector3.ZERO
+		return Vector3()
 	return (e["bmin"] + e["bmax"]) * 0.5

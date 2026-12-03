@@ -6,7 +6,6 @@ const CELL: float = 0.6
 const SNAP_RADIUS: float = 3.2
 const DRAG_PX: float = 6.0
 const PICK_R: float = 0.45
-const CACHE_FILE: String = "user://verf_room_cache.res"
 const MODE_NAMES: Array = ["ПАНЦИРЬ", "ТЕЛО", "КАРКАС"]
 const HELP: String = "ЛКМ — поставить / выбрать · тяни — обзор · ПКМ — панорама\nколесо — масштаб · 1 2 3 — изо / фас / план\nM — режим · G — сетка · C — клетки · V — внутрь\nD — отстыковка: возьми отсек ЛКМ и тяни · R — поворот\nQ — отмена / вернуть · X — удалить · F — к выбранному\nCtrl+Z — отменить · H — вписать всё · Ctrl+S — сохранить\nTAB — панель · Esc — меню"
 
@@ -715,50 +714,34 @@ func _place() -> void:
 	var act := "переставлен " if moved else "поставлен "
 	_toast(act + sd + (" · стык " + snap_desc if snap_desc != "" else " · свободно"), 1)
 
-func _drop_cache_file() -> void:
-	if FileAccess.file_exists(CACHE_FILE):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(CACHE_FILE))
-
 func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
 	if e.is_empty():
 		_toast("семени " + sd + " нет в библиотеке", 2)
 		return {}
-	var want_cells: int = VerfLibrary.cells_of(e).size()
-	var want_ports: int = VerfLibrary.sockets_of(e).size()
-	var path := String(e["path"])
+	var cells := VerfLayout.cells_xf(VerfLibrary.cells_of(e), xf)
+	var lib_socks := VerfLibrary.sockets_of(e)
 	var inst := VerfRoom.new()
-	var r := inst.load_mesh(path)
+	var r := inst.load_mesh(String(e["path"]))
 	if not bool(r["ok"]):
 		_toast("отсек не собрался: " + String(r["why"]), 2)
 		inst.queue_free()
 		return {}
-	var got_cells: int = inst.cells_world().size()
-	var got_ports: int = inst.sockets().size()
-	if got_cells != want_cells or got_ports != want_ports:
-		_toast("подмена " + sd + ": клеток %d/%d · портов %d/%d — сброс кэша" % [got_cells, want_cells, got_ports, want_ports], 2)
+	if cells.is_empty():
+		for c in inst.cells_world():
+			cells.append(xf * c)
+	if lib_socks.is_empty():
+		lib_socks = inst.sockets()
+	if cells.is_empty():
+		_toast("у " + sd + " нет клеток в nav — выгрузи отсек заново", 2)
 		inst.queue_free()
-		_drop_cache_file()
-		inst = VerfRoom.new()
-		r = inst.load_mesh(path)
-		if not bool(r["ok"]):
-			inst.queue_free()
-			return {}
-		got_cells = inst.cells_world().size()
-		got_ports = inst.sockets().size()
-		if got_cells != want_cells or got_ports != want_ports:
-			_toast("отсек " + sd + " не совпал с библиотекой — не ставлю", 2)
-			inst.queue_free()
-			return {}
+		return {}
 	add_child(inst)
 	_uid += 1
 	inst.name = "Room_" + sd + "_" + str(_uid)
 	inst.transform = xf
-	var cells := PackedVector3Array()
-	for c in inst.cells_world():
-		cells.append(xf * c)
 	var socks: Array = []
-	for s in inst.sockets():
+	for s in lib_socks:
 		var d: Dictionary = s.duplicate()
 		d["center"] = xf * s["center"]
 		d["n"] = (xf.basis * s["n"]).normalized()
