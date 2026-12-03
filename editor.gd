@@ -772,6 +772,7 @@ func _cache_prepare(sd: String) -> void:
 		return
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CACHE_DIR))
 	if _copy_file(_cache_slot(sd), CACHE_FILE):
+		ResourceLoader.load(CACHE_FILE, "", ResourceLoader.CACHE_MODE_REPLACE)
 		_slot_seed = sd
 	else:
 		if FileAccess.file_exists(CACHE_FILE):
@@ -880,8 +881,7 @@ func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 		return {}
 	var box := _node_aabb(inst)
 	if not _fits(box, wmin, wmax):
-		_toast("меш не тот у " + sd + ": габарит %s вместо %s — пересобираю" % [
-			_fmt_box(box), _fmt_want(wmin, wmax)], 2)
+		push_warning("[ВЕРФЬ] кэш отдал чужой меш для " + sd + " · " + _fmt_box(box) + " вместо " + _fmt_want(wmin, wmax) + " — пересобираю")
 		inst.queue_free()
 		_cache_drop(sd)
 		inst = VerfRoom.new()
@@ -891,7 +891,7 @@ func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 			return {}
 		box = _node_aabb(inst)
 		if not _fits(box, wmin, wmax):
-			_toast("меш " + sd + " снова чужой: %s вместо %s — не ставлю" % [
+			_toast("меш " + sd + " не совпал с библиотекой: %s вместо %s — не ставлю" % [
 				_fmt_box(box), _fmt_want(wmin, wmax)], 2)
 			inst.queue_free()
 			return {}
