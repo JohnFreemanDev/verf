@@ -19,28 +19,30 @@ var dist: float = 14.0
 var focus: Vector3 = Vector3()
 
 var layout: VerfLayout
-var rooms: Array = []
+var placed: Array = []
+var _uid: int = 0
 var room_sockets: Array = []
 var room_cells: PackedVector3Array = PackedVector3Array()
-var room_cell_list: Array = []
 
 var ghost_seed: String = ""
 var ghost_entry: Dictionary = {}
 var ghost_sockets: Array = []
 var ghost_cells: PackedVector3Array = PackedVector3Array()
 var ghost_center: Vector3 = Vector3()
+var ghost_bmin: Vector3 = Vector3()
+var ghost_bmax: Vector3 = Vector3()
 var ghost_xf: Transform3D = Transform3D()
 var ghost_rot: float = 0.0
 var ghost_ok: bool = true
 var ghost_snap: String = ""
 var ghost_live: bool = false
 
-var sel: int = -1
+var sel_uid: int = -1
+var hover_uid: int = -1
 var cursor: Vector3 = Vector3()
 var has_cursor: bool = false
 var _carry: Dictionary = {}
 var detach_arm: bool = false
-var _hover: int = -1
 var _near: float = -1.0
 
 var mode_ix: int = 0
@@ -54,7 +56,7 @@ var nav_yaw: float = 0.0
 var nav_pitch: float = 0.0
 var nav_eye: float = 1.62
 var nav_spd: float = 0.0
-var nav_zone: int = -1
+var nav_zone: int = 0
 
 var _drag: int = 0
 var _moved: float = 0.0
@@ -155,7 +157,7 @@ func _ready() -> void:
 			_toast("на палубу опущено отсеков: " + str(lowered), 1)
 		for i in layout.items.size():
 			var it: Dictionary = layout.items[i]
-			_spawn(String(it["seed"]), VerfLayout.xf_of(it), false)
+			_spawn(String(it["seed"]), VerfLayout.xf_of(it))
 		_reindex()
 	_frame_all()
 	_build_grid()
@@ -177,18 +179,34 @@ func _process(delta: float) -> void:
 		cam.global_position = focus + dir * dist
 		cam.look_at(focus, Vector3(0.0, 1.0, 0.0))
 		_update_cursor()
-	_hover = -1
+	hover_uid = -1
 	_near = -1.0
 	if detach_arm and not ghost_live and has_cursor and not nav_on:
-		_hover = _pick_at_cursor()
-	for r in rooms:
-		if is_instance_valid(r):
-			r.tick_lines(cam, delta)
+		var r := _pick_rec()
+		if not r.is_empty():
+			hover_uid = int(r["uid"])
+	for p in placed:
+		var n: Node = p["node"]
+		if is_instance_valid(n):
+			(n as VerfRoom).tick_lines(cam, delta)
 	if not nav_on:
 		_update_ghost()
 	_redraw()
 	_hud_tick()
 	_toast_tick(delta)
+
+func _rec(uid: int) -> Dictionary:
+	for p in placed:
+		if int(p["uid"]) == uid:
+			return p
+	return {}
+
+func _clear_box(box: Node) -> void:
+	if box == null:
+		return
+	for c in box.get_children():
+		box.remove_child(c)
+		c.queue_free()
 
 func _hud_tick() -> void:
 	if _hud == null:
@@ -203,25 +221,28 @@ func _hud_tick() -> void:
 			s += " · ПЕРЕСЕЧЕНИЕ"
 	elif detach_arm:
 		s += " · ОТСТЫКОВКА"
-		if _hover >= 0 and _hover < layout.items.size():
-			s += " · ВОЗЬМУ " + String(layout.items[_hover]["seed"])
+		var hr := _rec(hover_uid)
+		if not hr.is_empty():
+			s += " · ВОЗЬМУ " + String(hr["seed"])
 	elif ghost_live:
 		s += " · ПРИЗРАК " + ghost_seed
 		s += (" · СТЫК " + ghost_snap) if ghost_snap != "" else " · СВОБОДНО"
 		if not ghost_ok:
 			s += " · ПЕРЕСЕЧЕНИЕ"
-	elif sel >= 0 and sel < layout.items.size():
-		s += " · ВЫБРАН " + String(layout.items[sel]["seed"])
+	else:
+		var sr := _rec(sel_uid)
+		if not sr.is_empty():
+			s += " · ВЫБРАН " + String(sr["seed"])
 	_hud.text = s
 	if _hud2 == null:
 		return
 	if nav_on:
-		_hud2.text = "X %.1f  Z %.1f  ·  %.1f м/с  ·  отсек %d  ·  V — выйти" % [nav_pos.x, nav_pos.z, nav_spd, nav_zone + 1]
+		_hud2.text = "X %.1f  Z %.1f  ·  %.1f м/с  ·  отсек %d  ·  V — выйти" % [nav_pos.x, nav_pos.z, nav_spd, nav_zone]
 	elif not _carry.is_empty():
 		_hud2.text = "тяни куда надо · отпусти ЛКМ — поставить · R — повернуть · Q — вернуть"
 	elif detach_arm:
 		var t := "ЛКМ по отсеку — взять и тяни · ПКМ или Q — выйти"
-		if _hover < 0:
+		if hover_uid < 0:
 			if _near >= 0.0:
 				t += " · до клетки %.2f м (порог %.2f)" % [_near, PICK_R]
 			else:
@@ -229,7 +250,7 @@ func _hud_tick() -> void:
 		_hud2.text = t
 	elif ghost_live:
 		_hud2.text = "ЛКМ — поставить · R — повернуть · Q — снять призрак"
-	elif sel >= 0:
+	elif sel_uid >= 0:
 		_hud2.text = "D — отстыковать · X — удалить · F — камера к отсеку"
 	else:
 		_hud2.text = "ЛКМ — выбрать · тяни — обзор · D — отстыковка · V — внутрь"
@@ -332,7 +353,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			KEY_DELETE, KEY_X:
 				if not nav_on:
-					_remove_sel()
+					_delete_uid(sel_uid)
 				return
 			KEY_TAB:
 				if _ui:
@@ -369,9 +390,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_moved = 0.0
 				_drag = 1
 				if detach_arm and not ghost_live:
-					var i := _pick_at_cursor()
-					if i >= 0:
-						if _detach_at(i):
+					var r := _pick_rec()
+					if not r.is_empty():
+						if _detach_rec(r):
 							_drag = 3
 			else:
 				var was := _moved
@@ -394,45 +415,27 @@ func _unhandled_input(event: InputEvent) -> void:
 					_cancel()
 			return
 
-func _cells_of_item(i: int) -> PackedVector3Array:
-	if i >= 0 and i < room_cell_list.size():
-		var mine: PackedVector3Array = room_cell_list[i]
-		if not mine.is_empty():
-			return mine
-	if i < 0 or i >= layout.items.size():
-		return PackedVector3Array()
-	var sd := String(layout.items[i]["seed"])
-	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
-	return VerfLayout.cells_xf(VerfLibrary.cells_of(e), VerfLayout.xf_of(layout.items[i]))
-
-func _deck_y(i: int) -> float:
-	if i >= 0 and i < rooms.size():
-		var n: Node = rooms[i]
-		if is_instance_valid(n) and n is Node3D:
-			return (n as Node3D).transform.origin.y
-	if i >= 0 and i < layout.items.size():
-		var p: Vector3 = layout.items[i]["pos"]
-		return p.y
-	return 0.0
-
-func _pick_at_cursor() -> int:
+func _pick_rec() -> Dictionary:
 	if cam == null:
-		return -1
-	var best := -1
+		return {}
+	var best: Dictionary = {}
 	var bd := PICK_R
 	_near = 1e9
-	for i in rooms.size():
-		var cells := _cells_of_item(i)
+	for p in placed:
+		var cells: PackedVector3Array = p["cells"]
 		if cells.is_empty():
 			continue
-		var hit := _ray_at(_deck_y(i))
+		var n: Node = p["node"]
+		if not is_instance_valid(n):
+			continue
+		var hit := _ray_at((n as Node3D).transform.origin.y)
 		for c in cells:
 			var d := Vector2(c.x - hit.x, c.z - hit.z).length()
 			if d < _near:
 				_near = d
 			if d < bd:
 				bd = d
-				best = i
+				best = p
 	if _near > 1e8:
 		_near = -1.0
 	return best
@@ -441,9 +444,10 @@ func _click() -> void:
 	if ghost_live and ghost_seed != "":
 		_place()
 		return
-	sel = _pick_at_cursor()
-	if sel >= 0:
-		_toast("выбран " + String(layout.items[sel]["seed"]) + " · D — нести", 0)
+	var r := _pick_rec()
+	sel_uid = int(r["uid"]) if not r.is_empty() else -1
+	if not r.is_empty():
+		_toast("выбран " + String(r["seed"]) + " · D — нести", 0)
 	_refresh()
 
 func _carry_restore() -> void:
@@ -456,7 +460,7 @@ func _carry_restore() -> void:
 	ghost_seed = ""
 	ghost_snap = ""
 	detach_arm = false
-	if _spawn(sd, xf, false):
+	if not _spawn(sd, xf).is_empty():
 		_reindex()
 		_build_grid()
 		_build_overlay()
@@ -475,30 +479,27 @@ func _detach_toggle() -> void:
 		return
 	detach_arm = not detach_arm
 	if detach_arm:
-		sel = -1
+		sel_uid = -1
 		_toast("отстыковка · возьми отсек ЛКМ и тяни", 1)
 	else:
 		_toast("отстыковка выключена", 0)
 	_refresh()
 
-func _detach_at(i: int) -> bool:
-	if nav_on or i < 0 or i >= rooms.size():
+func _detach_rec(p: Dictionary) -> bool:
+	if nav_on or p.is_empty():
 		return false
-	var sd := String(layout.items[i]["seed"])
-	var xf := VerfLayout.xf_of(layout.items[i])
-	var inst0: Node = rooms[i]
-	if is_instance_valid(inst0) and inst0 is Node3D:
-		xf = (inst0 as Node3D).transform
+	var sd := String(p["seed"])
+	var n: Node = p["node"]
+	if not is_instance_valid(n):
+		return false
+	var xf: Transform3D = (n as Node3D).transform
 	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
 	if e.is_empty():
 		_toast("семя " + sd + " не найдено в библиотеке", 2)
 		return false
-	rooms.remove_at(i)
-	layout.remove_at(i)
-	if is_instance_valid(inst0):
-		inst0.queue_free()
-	sel = -1
-	_hover = -1
+	_drop(p)
+	sel_uid = -1
+	hover_uid = -1
 	_reindex()
 	_build_grid()
 	_build_overlay()
@@ -507,6 +508,8 @@ func _detach_at(i: int) -> bool:
 	ghost_sockets = VerfLibrary.sockets_of(e)
 	ghost_cells = VerfLibrary.cells_of(e)
 	ghost_center = VerfLibrary.center_of(e)
+	ghost_bmin = e["bmin"]
+	ghost_bmax = e["bmax"]
 	ghost_rot = xf.basis.get_euler().y
 	ghost_xf = xf
 	ghost_snap = ""
@@ -517,15 +520,20 @@ func _detach_at(i: int) -> bool:
 	_toast("взял " + sd + " · тяни и отпусти · Q — вернуть", 1)
 	return true
 
-func _detach_row(i: int) -> void:
+func _detach_uid(uid: int) -> void:
 	if not _carry.is_empty():
 		_toast("уже несёшь отсек · Q", 2)
 		return
 	if ghost_live:
 		_toast("сначала сними призрак · Q", 2)
 		return
+	var p := _rec(uid)
+	if p.is_empty():
+		_toast("этот отсек уже не в сцене", 2)
+		_refresh()
+		return
 	detach_arm = true
-	_detach_at(i)
+	_detach_rec(p)
 
 func _cancel() -> void:
 	if not _carry.is_empty():
@@ -543,7 +551,7 @@ func _cancel() -> void:
 		ghost_snap = ""
 		_toast("призрак снят", 0)
 	else:
-		sel = -1
+		sel_uid = -1
 	_refresh()
 
 func _pick(sd: String) -> void:
@@ -558,17 +566,19 @@ func _pick(sd: String) -> void:
 	ghost_sockets = VerfLibrary.sockets_of(e)
 	ghost_cells = VerfLibrary.cells_of(e)
 	ghost_center = VerfLibrary.center_of(e)
+	ghost_bmin = e["bmin"]
+	ghost_bmax = e["bmax"]
 	ghost_rot = 0.0
 	ghost_live = true
-	sel = -1
+	sel_uid = -1
 	_toast("призрак · " + sd + " · ЛКМ ставит", 0)
 	_refresh()
 
-func _occupied(a: Vector3, skip_room: int) -> bool:
-	for j in room_sockets.size():
-		if j == skip_room:
+func _occupied(a: Vector3, skip_uid: int) -> bool:
+	for p in placed:
+		if int(p["uid"]) == skip_uid:
 			continue
-		var arr: Array = room_sockets[j]
+		var arr: Array = p["sockets"]
 		for s in arr:
 			if a.distance_to(s["center"]) < 0.08:
 				return true
@@ -584,14 +594,14 @@ func _update_ghost() -> void:
 	var best_score := 1e18
 	var best_desc := ""
 	var found := false
-	for i in room_sockets.size():
-		var arr: Array = room_sockets[i]
+	for p in placed:
+		var arr: Array = p["sockets"]
 		for ai in arr.size():
 			var a: Dictionary = arr[ai]
 			var ac: Vector3 = a["center"]
 			if Vector2(ac.x - cursor.x, ac.z - cursor.z).length() > SNAP_RADIUS:
 				continue
-			if _occupied(ac, i):
+			if _occupied(ac, int(p["uid"])):
 				continue
 			for b in ghost_sockets:
 				var xf := VerfLayout.snap(ac, a["n"], b["center"], b["n"])
@@ -600,7 +610,7 @@ func _update_ghost() -> void:
 				if score < best_score:
 					best_score = score
 					best_xf = xf
-					best_desc = "%s:%s → %s" % [String(layout.items[i]["seed"]), String(a["d"]), String(b["d"])]
+					best_desc = "%s:%s → %s" % [String(p["seed"]), String(a["d"]), String(b["d"])]
 					found = true
 	if found:
 		ghost_xf = best_xf
@@ -620,9 +630,13 @@ func _place() -> void:
 	var sd := ghost_seed
 	var snap_desc := ghost_snap
 	var moved := not _carry.is_empty()
-	if _spawn(sd, ghost_xf, true):
+	var rec := _spawn(sd, ghost_xf)
+	if not rec.is_empty():
 		_carry = {}
 		detach_arm = false
+		ghost_live = false
+		ghost_seed = ""
+		sel_uid = int(rec["uid"])
 		_reindex()
 		_build_grid()
 		_build_overlay()
@@ -631,61 +645,71 @@ func _place() -> void:
 		var act := "переставлен " if moved else "поставлен "
 		_toast(act + sd + (" · стык " + snap_desc if snap_desc != "" else " · свободно"), 1)
 
-func _spawn(sd: String, xf: Transform3D, announce: bool) -> bool:
+func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 	var e: Dictionary = VerfLibrary.by_seed.get(sd, {})
 	if e.is_empty():
-		return false
+		return {}
 	var inst := VerfRoom.new()
 	var r := inst.load_mesh(String(e["path"]))
 	if not bool(r["ok"]):
 		_toast("отсек не собрался: " + String(r["why"]), 2)
-		return false
+		inst.queue_free()
+		return {}
 	add_child(inst)
-	inst.name = "Room_" + sd
+	_uid += 1
+	inst.name = "Room_" + sd + "_" + str(_uid)
 	inst.transform = xf
-	rooms.append(inst)
-	layout.add(sd, xf.origin, xf.basis.get_euler().y)
-	if announce:
-		VerfRoom.current = inst
-	return true
+	var cells := PackedVector3Array()
+	for c in inst.cells_world():
+		cells.append(xf * c)
+	if cells.is_empty():
+		cells = VerfLayout.cells_xf(VerfLibrary.cells_of(e), xf)
+	var socks: Array = []
+	for s in inst.sockets():
+		var d: Dictionary = s.duplicate()
+		d["center"] = xf * s["center"]
+		d["n"] = (xf.basis * s["n"]).normalized()
+		d["u"] = (xf.basis * s["u"]).normalized()
+		d["v"] = (xf.basis * s["v"]).normalized()
+		socks.append(d)
+	var rec := {
+		"uid": _uid, "seed": sd, "node": inst,
+		"cells": cells, "sockets": socks,
+		"bmin": e["bmin"], "bmax": e["bmax"]
+	}
+	placed.append(rec)
+	return rec
+
+func _drop(p: Dictionary) -> void:
+	var i := placed.find(p)
+	if i >= 0:
+		placed.remove_at(i)
+	var n: Node = p["node"]
+	if is_instance_valid(n):
+		if n.get_parent() == self:
+			remove_child(n)
+		n.queue_free()
 
 func _reindex() -> void:
 	room_sockets = []
 	room_cells = PackedVector3Array()
-	room_cell_list = []
-	for i in rooms.size():
-		var inst: VerfRoom = rooms[i]
-		var arr: Array = []
-		for s in inst.sockets():
-			var d: Dictionary = s.duplicate()
-			d["center"] = inst.transform * s["center"]
-			d["n"] = (inst.transform.basis * s["n"]).normalized()
-			d["u"] = (inst.transform.basis * s["u"]).normalized()
-			d["v"] = (inst.transform.basis * s["v"]).normalized()
-			arr.append(d)
-		room_sockets.append(arr)
-		var mine := PackedVector3Array()
-		for c in inst.cells_world():
-			var w: Vector3 = inst.transform * c
-			room_cells.append(w)
-			mine.append(w)
-		if mine.is_empty():
-			mine = VerfLayout.cells_xf(VerfLibrary.cells_of(VerfLibrary.by_seed.get(String(layout.items[i]["seed"]), {})), inst.transform)
-			for w in mine:
-				room_cells.append(w)
-		room_cell_list.append(mine)
+	for p in placed:
+		room_sockets.append(p["sockets"])
+		var cells: PackedVector3Array = p["cells"]
+		for c in cells:
+			room_cells.append(c)
 
-func _remove_sel() -> void:
-	if sel < 0 or sel >= rooms.size():
+func _delete_uid(uid: int) -> void:
+	var p := _rec(uid)
+	if p.is_empty():
 		_toast("нечего удалять — выбери отсек", 2)
 		return
-	var sd := String(layout.items[sel]["seed"])
-	var inst: Node = rooms[sel]
-	rooms.remove_at(sel)
-	layout.remove_at(sel)
-	if is_instance_valid(inst):
-		inst.queue_free()
-	sel = -1
+	var sd := String(p["seed"])
+	_drop(p)
+	if sel_uid == uid:
+		sel_uid = -1
+	if hover_uid == uid:
+		hover_uid = -1
 	_reindex()
 	_build_grid()
 	_build_overlay()
@@ -697,22 +721,31 @@ func _clear_all() -> void:
 	detach_arm = false
 	ghost_live = false
 	ghost_seed = ""
-	for r in rooms:
-		if is_instance_valid(r):
-			r.queue_free()
-	rooms = []
-	layout.clear()
-	sel = -1
+	for p in placed.duplicate():
+		_drop(p)
+	placed = []
+	sel_uid = -1
+	hover_uid = -1
 	_reindex()
 	_build_grid()
 	_build_overlay()
 	_refresh()
 	_toast("сцена очищена", 2)
 
+func _sync_layout() -> void:
+	layout.clear()
+	for p in placed:
+		var n: Node = p["node"]
+		if not is_instance_valid(n):
+			continue
+		var xf: Transform3D = (n as Node3D).transform
+		layout.add(String(p["seed"]), xf.origin, xf.basis.get_euler().y)
+
 func _save() -> void:
 	if not _carry.is_empty():
 		_toast("сначала поставь или верни отсек, потом сохраняй", 2)
 		return
+	_sync_layout()
 	if layout.save():
 		_toast("раскладка сохранена · res://data/layout.json", 1)
 	else:
@@ -726,14 +759,14 @@ func _reload() -> void:
 			_toast("на палубу опущено отсеков: " + str(lowered), 1)
 		for i in layout.items.size():
 			var it: Dictionary = layout.items[i]
-			_spawn(String(it["seed"]), VerfLayout.xf_of(it), false)
+			_spawn(String(it["seed"]), VerfLayout.xf_of(it))
 		_reindex()
 	_frame_all()
 	_build_grid()
 	_build_overlay()
 	_apply_view()
 	_refresh()
-	_toast("раскладка перечитана · отсеков " + str(rooms.size()), 1)
+	_toast("раскладка перечитана · отсеков " + str(placed.size()), 1)
 
 func _bounds() -> Array:
 	if room_cells.is_empty():
@@ -755,10 +788,11 @@ func _frame_all() -> void:
 	dist = clampf(maxf(mx.x - mn.x, mx.z - mn.z) * 1.5 + 4.0, 5.0, 160.0)
 
 func _focus_sel() -> void:
-	if sel < 0 or sel >= rooms.size():
+	var p := _rec(sel_uid)
+	if p.is_empty():
 		_frame_all()
 		return
-	var cells := _cells_of_item(sel)
+	var cells: PackedVector3Array = p["cells"]
 	if cells.is_empty():
 		_frame_all()
 		return
@@ -771,7 +805,7 @@ func _focus_sel() -> void:
 		mx.z = maxf(mx.z, c.z)
 	focus = Vector3((mn.x + mx.x) * 0.5, 1.2, (mn.z + mx.z) * 0.5)
 	dist = clampf(maxf(mx.x - mn.x, mx.z - mn.z) * 1.6 + 2.5, 3.0, 60.0)
-	_toast("камера к " + String(layout.items[sel]["seed"]), 0)
+	_toast("камера к " + String(p["seed"]), 0)
 
 func _view_preset(k: int) -> void:
 	if nav_on:
@@ -817,16 +851,17 @@ func _set_cells(v: bool) -> void:
 
 func _apply_view() -> void:
 	Verf.P["inner"] = 1.0 if mode_ix == 2 else inner_val
-	for r in rooms:
-		if not is_instance_valid(r):
+	for p in placed:
+		var n: Node = p["node"]
+		if not is_instance_valid(n):
 			continue
-		var mi: Node = r.get("_mi")
-		var ml: Node = r.get("_ml")
+		var mi: Node = n.get("_mi")
+		var ml: Node = n.get("_ml")
 		if mi != null:
 			mi.visible = mode_ix != 2
 		if ml != null:
 			ml.visible = mode_ix != 1
-		r.rebuild()
+		(n as VerfRoom).rebuild()
 	if _grid_mi:
 		_grid_mi.visible = grid_on and not nav_on
 	if _ov_mi:
@@ -866,17 +901,19 @@ func _nav_toggle() -> void:
 		return
 	ghost_live = false
 	ghost_seed = ""
-	sel = -1
+	sel_uid = -1
 	var spawn := room_cells[0]
 	nav_yaw = 0.0
-	if room_sockets.size() > 0 and (room_sockets[0] as Array).size() > 0:
-		var s: Dictionary = (room_sockets[0] as Array)[0]
-		var n: Vector3 = s["n"]
-		var c: Vector3 = s["center"]
-		var cand := Vector3(c.x - n.x * 1.4, 0.0, c.z - n.z * 1.4)
-		if _walkable(cand.x, cand.z):
-			spawn = cand
-			nav_yaw = atan2(-n.x, -n.z)
+	if placed.size() > 0:
+		var arr: Array = placed[0]["sockets"]
+		if arr.size() > 0:
+			var s: Dictionary = arr[0]
+			var n: Vector3 = s["n"]
+			var c: Vector3 = s["center"]
+			var cand := Vector3(c.x - n.x * 1.4, 0.0, c.z - n.z * 1.4)
+			if _walkable(cand.x, cand.z):
+				spawn = cand
+				nav_yaw = atan2(-n.x, -n.z)
 	nav_pos = Vector3(spawn.x, 0.0, spawn.z)
 	nav_pitch = 0.0
 	nav_on = true
@@ -914,15 +951,18 @@ func _nav_step(delta: float) -> void:
 	if _walkable(nav_pos.x, nz):
 		nav_pos.z = nz
 	nav_spd = Vector2(wx, wz).length()
-	nav_zone = -1
-	for i in room_cell_list.size():
+	nav_zone = 0
+	var zn := 0
+	for p in placed:
+		zn += 1
 		var hit := false
-		for c in _cells_of_item(i):
+		var cells: PackedVector3Array = p["cells"]
+		for c in cells:
 			if absf(nav_pos.x - c.x) <= CELL * 0.5 and absf(nav_pos.z - c.z) <= CELL * 0.5:
 				hit = true
 				break
 		if hit:
-			nav_zone = i
+			nav_zone = zn
 			break
 	var cp := cos(nav_pitch)
 	var dir := Vector3(sin(nav_yaw) * cp, -sin(nav_pitch), cos(nav_yaw) * cp)
@@ -958,14 +998,14 @@ func _cells_draw(im: ImmediateMesh, cells: PackedVector3Array, col: Color, y: fl
 		_quad(im, Vector3(c.x - h, c.y + y, c.z - h), Vector3(c.x + h, c.y + y, c.z - h),
 			Vector3(c.x + h, c.y + y, c.z + h), Vector3(c.x - h, c.y + y, c.z + h))
 
-func _ports_draw(im: ImmediateMesh, arr: Array, xf: Transform3D, col: Color) -> void:
+func _ports_draw(im: ImmediateMesh, arr: Array, col: Color) -> void:
 	im.surface_set_color(col)
 	for s in arr:
-		var c: Vector3 = xf * s["center"]
-		var u: Vector3 = (xf.basis * s["u"]).normalized() * float(s["bw"])
-		var v: Vector3 = (xf.basis * s["v"]).normalized() * float(s["bh"])
+		var c: Vector3 = s["center"]
+		var u: Vector3 = s["u"] * float(s["bw"])
+		var v: Vector3 = s["v"] * float(s["bh"])
 		_quad(im, c - u - v, c + u - v, c + u + v, c - u + v)
-		var n: Vector3 = (xf.basis * s["n"]).normalized() * 0.35
+		var n: Vector3 = s["n"] * 0.35
 		im.surface_add_vertex(c)
 		im.surface_add_vertex(c + n)
 
@@ -1028,22 +1068,22 @@ func _build_overlay() -> void:
 		_ov_mi.visible = false
 		return
 	_ov_im.surface_begin(Mesh.PRIMITIVE_LINES)
-	for i in rooms.size():
-		_cells_draw(_ov_im, _cells_of_item(i), Color(0.10, 0.34, 0.42, 1.0), 0.015)
-		var inst: VerfRoom = rooms[i]
-		_ports_draw(_ov_im, room_sockets[i], inst.transform, Color(Verf.HOT.r * 0.5, Verf.HOT.g * 0.5, Verf.HOT.b * 0.5, 1.0))
+	for p in placed:
+		_cells_draw(_ov_im, p["cells"], Color(0.10, 0.34, 0.42, 1.0), 0.015)
+		_ports_draw(_ov_im, p["sockets"], Color(Verf.HOT.r * 0.5, Verf.HOT.g * 0.5, Verf.HOT.b * 0.5, 1.0))
 	_ov_im.surface_end()
 	_ov_mi.visible = not nav_on
 
-func _outline(i: int, col: Color, y: float) -> void:
-	if i < 0 or i >= rooms.size():
+func _outline(p: Dictionary, col: Color, y: float) -> void:
+	if p.is_empty():
 		return
-	var inst: VerfRoom = rooms[i]
-	_cells_draw(_ghost_im, _cells_of_item(i), col, y)
-	var e: Dictionary = VerfLibrary.by_seed.get(String(layout.items[i]["seed"]), {})
-	if not e.is_empty():
-		_ghost_im.surface_set_color(col * 1.4)
-		_box(_ghost_im, inst.transform * e["bmin"], inst.transform * e["bmax"])
+	var n: Node = p["node"]
+	if not is_instance_valid(n):
+		return
+	var xf: Transform3D = (n as Node3D).transform
+	_cells_draw(_ghost_im, p["cells"], col, y)
+	_ghost_im.surface_set_color(col * 1.4)
+	_box(_ghost_im, xf * p["bmin"], xf * p["bmax"])
 
 func _redraw() -> void:
 	_ghost_im.clear_surfaces()
@@ -1058,24 +1098,32 @@ func _redraw() -> void:
 		_ghost_im.surface_begin(Mesh.PRIMITIVE_LINES)
 		_cells_draw(_ghost_im, VerfLayout.cells_xf(ghost_cells, ghost_xf), Color(base.r * 0.5, base.g * 0.5, base.b * 0.5, 1.0), 0.02)
 		_ghost_im.surface_set_color(base)
-		var bmin: Vector3 = ghost_entry["bmin"]
-		var bmax: Vector3 = ghost_entry["bmax"]
-		_box(_ghost_im, ghost_xf * bmin, ghost_xf * bmax)
-		_ports_draw(_ghost_im, ghost_sockets, ghost_xf, hotc)
+		_box(_ghost_im, ghost_xf * ghost_bmin, ghost_xf * ghost_bmax)
+		var gs: Array = []
+		for s in ghost_sockets:
+			var d: Dictionary = s.duplicate()
+			d["center"] = ghost_xf * s["center"]
+			d["n"] = (ghost_xf.basis * s["n"]).normalized()
+			d["u"] = (ghost_xf.basis * s["u"]).normalized()
+			d["v"] = (ghost_xf.basis * s["v"]).normalized()
+			gs.append(d)
+		_ports_draw(_ghost_im, gs, hotc)
 		if not _carry.is_empty():
 			var old: Transform3D = _carry["xf"]
 			_ghost_im.surface_set_color(Color(0.42, 0.34, 0.20, 1.0))
-			_box(_ghost_im, old * bmin, old * bmax)
+			_box(_ghost_im, old * ghost_bmin, old * ghost_bmax)
 		_ghost_im.surface_end()
 		return
-	if _hover >= 0:
+	var hr := _rec(hover_uid)
+	if not hr.is_empty():
 		_ghost_im.surface_begin(Mesh.PRIMITIVE_LINES)
-		_outline(_hover, Color(1.0, 0.72, 0.28, 1.0), 0.035)
+		_outline(hr, Color(1.0, 0.72, 0.28, 1.0), 0.035)
 		_ghost_im.surface_end()
 		return
-	if sel >= 0 and sel < rooms.size():
+	var sr := _rec(sel_uid)
+	if not sr.is_empty():
 		_ghost_im.surface_begin(Mesh.PRIMITIVE_LINES)
-		_outline(sel, Color(0.25, 0.85, 1.0, 1.0), 0.03)
+		_outline(sr, Color(0.25, 0.85, 1.0, 1.0), 0.03)
 		_ghost_im.surface_end()
 
 func _toast(msg: String, kind: int) -> void:
@@ -1190,13 +1238,12 @@ func _on_pal(k: String) -> void:
 	_refresh()
 	_toast("палитра · " + String(Verf.PALETTES[k]["n"]), 0)
 
-func _select(i: int) -> void:
-	sel = i
+func _select_uid(uid: int) -> void:
+	if _rec(uid).is_empty():
+		_refresh()
+		return
+	sel_uid = uid
 	_refresh()
-
-func _delete(i: int) -> void:
-	sel = i
-	_remove_sel()
 
 func _exit() -> void:
 	if not _carry.is_empty():
@@ -1415,12 +1462,13 @@ func _refresh() -> void:
 	if _stat == null:
 		return
 	var free_ports := 0
-	for i in room_sockets.size():
-		for s in room_sockets[i]:
-			if not _occupied(s["center"], i):
+	for p in placed:
+		var arr: Array = p["sockets"]
+		for s in arr:
+			if not _occupied(s["center"], int(p["uid"])):
 				free_ports += 1
 	_stat.text = "отсеков %d · клеток %d · свободных портов %d\nпросмотр %s · сетка %s · клетки %s" % [
-		rooms.size(), room_cells.size(), free_ports,
+		placed.size(), room_cells.size(), free_ports,
 		String(MODE_NAMES[mode_ix]), "вкл" if grid_on else "выкл", "вкл" if cells_on else "выкл"]
 	if not _carry.is_empty():
 		_stat.text += "\nнесу " + String(_carry["seed"]) + " · Q — вернуть"
@@ -1433,25 +1481,23 @@ func _refresh() -> void:
 	_paint(_tg.get("cells", null), cells_on)
 	_paint(_tg.get("nav", null), nav_on)
 	_paint(_tg.get("detach", null), detach_arm or not _carry.is_empty())
-	for c in _placebox.get_children():
-		c.queue_free()
-	if layout.items.is_empty():
+	_clear_box(_placebox)
+	if placed.is_empty():
 		_placebox.add_child(_label("пусто · выбери отсек из библиотеки", 10, Color(0.5, 0.55, 0.65)))
 	else:
-		for i in layout.items.size():
-			var idx := i
-			var it: Dictionary = layout.items[i]
+		for p in placed:
+			var uid := int(p["uid"])
 			var row := HBoxContainer.new()
 			row.add_theme_constant_override("separation", 4)
-			var b := _button(String(it["seed"]), _select.bind(idx), "Выбрать отсек №%d" % (idx + 1))
+			var b := _button(String(p["seed"]) + " #" + str(uid), _select_uid.bind(uid), "Выбрать этот отсек")
 			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			_paint(b, i == sel)
+			_paint(b, uid == sel_uid)
 			row.add_child(b)
-			var mv := _button("↗", _detach_row.bind(idx), "Взять этот отсек и нести")
+			var mv := _button("↗", _detach_uid.bind(uid), "Взять этот отсек и нести")
 			mv.custom_minimum_size = Vector2(32, 30)
 			row.add_child(mv)
-			var x := _button("✕", _delete.bind(idx), "Удалить этот отсек")
+			var x := _button("✕", _delete_uid.bind(uid), "Удалить этот отсек")
 			x.custom_minimum_size = Vector2(32, 30)
 			row.add_child(x)
 			_placebox.add_child(row)
