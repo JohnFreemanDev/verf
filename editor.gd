@@ -954,6 +954,7 @@ func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 	_uid += 1
 	inst.name = "Room_" + sd + "_" + str(_uid)
 	inst.transform = xf
+	VerfSkin.attach(inst, e)
 	var socks: Array = []
 	for s in lib_socks:
 		var d: Dictionary = s.duplicate()
@@ -1203,6 +1204,8 @@ func _in_cells(x: float, z: float) -> bool:
 
 func _walkable(x: float, z: float) -> bool:
 	var r := 0.22
+	if VerfSkin.blocked(x, z):
+		return false
 	return _in_cells(x, z) and _in_cells(x + r, z) and _in_cells(x - r, z) and _in_cells(x, z + r) and _in_cells(x, z - r)
 
 func _nav_toggle() -> void:

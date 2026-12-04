@@ -9,7 +9,7 @@ const TICK: float = 0.10
 const WELD_MM: float = 1000.0
 const FOG_REF: float = 18.0
 const VER: String = "room v26"
-const CACHE_VER: String = "c2"
+const CACHE_VER: String = "c3"
 const CACHE_PATH: String = "user://verf_room_cache.res"
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 const HULL_SHADER: Shader = preload("res://verf/hull.gdshader")
@@ -713,6 +713,8 @@ func load_mesh(path: String) -> Dictionary:
 
 	for p in parts:
 		var pd: Dictionary = p
+		if int(pd.get("deck", 0)) != 0:
+			continue
 		var raw: Array = pd.get("V", [])
 		var V: Array[Vector3] = []
 		V.resize(raw.size())
