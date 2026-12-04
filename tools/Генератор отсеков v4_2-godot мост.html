@@ -248,7 +248,7 @@ select{flex:1;min-width:0;padding:7px 9px;background:rgba(8,10,16,.85);border:1p
 </div>
 <div class="hud" id="hudBL">
 <span>КЛАСС <b id="roKind">—</b></span><span>ГАБАРИТ <b id="roSize">—</b></span>
-<span>КЛЕТОК <b id="roCells">0</b></span><span>ПОРТОВ <b id="roPorts">0</b></span>
+<span>КЛЕТОК <b id="roCells">0</b></span><span>ПОРТОВ <b id="roPorts">0</b></span><span>ДВЕРИ <b id="roDoors">—</b></span>
 <span>ПОЛЕ <b id="roField">ВКЛ</b></span><span>РЕЖИМ <b id="roMode">ПАНЦИРЬ</b></span><span>РЁБРА <b id="roEdges">0</b></span><span>FPS <b id="roFps">—</b></span>
 </div>
 <div class="hud" id="hudBR">
@@ -282,6 +282,9 @@ select{flex:1;min-width:0;padding:7px 9px;background:rgba(8,10,16,.85);border:1p
 </div>
 <div class="rowline"><label for="archSel">КЛАСС</label><select id="archSel"></select></div>
 <div class="rowline"><label for="presetSel">ГАБАРИТ</label><select id="presetSel"><option value="compact">КОМПАКТ</option><option value="standard" selected>СТАНДАРТ</option><option value="trunk">МАГИСТРАЛЬ</option></select></div>
+<div class="rowline"><label for="doorCountSel">ДВЕРЕЙ</label><select id="doorCountSel"><option value="auto">СЛУЧАЙНО</option><option value="1">1 · ТУПИК</option><option value="2">2</option><option value="3">3</option><option value="4">4 · КРЕСТ</option></select></div>
+<div class="rowline"><label for="doorLayoutSel">СХЕМА</label><select id="doorLayoutSel"><option value="auto">СЛУЧАЙНО</option><option value="end">ТУПИК</option><option value="line">СКВОЗНОЙ</option><option value="corner">УГОЛ</option><option value="tee">ТРОЙНИК</option><option value="cross">КРЕСТ</option></select></div>
+<div class="iohint">ТУПИК — один вход, комната-ветка. СХЕМА задаёт рисунок дверей, ДВЕРЕЙ — их число.Together дают все 15 комбинаций.</div>
 <div class="rowline"><label for="sDetail">ОБВЕС</label><input type="range" id="sDetail" min="0" max="100" step="1" value="60"><b class="val" id="vDetail">60%</b></div>
 <div class="rowline"><label for="sWear">ИЗНОС</label><input type="range" id="sWear" min="0" max="100" step="1" value="20"><b class="val" id="vWear">20%</b></div>
 <div class="locks" id="locks"></div>
@@ -469,7 +472,7 @@ blue:{name:'ЧЕРТЁЖ',core:'#d7e9ff',hot:'#ffffff',glow:'#6fa8ff',bg:'#04081
 const QUAL={low:{dpr:1,passes:1,faces:false},mid:{dpr:1.5,passes:2,faces:true},high:{dpr:2,passes:3,faces:true}};
 const DEF={pal:'carmin',width:1.25,glow:68,cue:52,inner:52,shell:80,glass:45,mesh:80,nodes:false,sides:true,
 mode:'shell',stars:40,grid:true,route:false,spin:false,crt:true,quality:'mid',sound:true,opaque:true,cut:false,
-arch:'auto',preset:'standard',detail:60,wear:20,power:true,auto:false,mspd:100,explode:0,chain:false,state:'norm',
+arch:'auto',preset:'standard',doorCount:'auto',doorLayout:'auto',detail:60,wear:20,power:true,auto:false,mspd:100,explode:0,chain:false,state:'norm',
 fpEye:162,fpSpeed:100,fpFov:100,fpSens:100,fpBob:true,fpClip:true,fpMap:true,fpStep:true,
 fieldOn:true,fieldPow:70,fieldWave:100,fieldRim:60};
 const S=Object.assign({},DEF);
@@ -521,7 +524,35 @@ const g={seed,arch:S.arch==='auto'?ARCH[rngFor(seed,'arch')()*ARCH.length|0].id:
 for(const k in ROLL){
 if(!exact&&S.locks[k]&&genes&&genes[k]&&genes.arch===g.arch)g[k]=genes[k];
 else g[k]=ROLL[k](rngFor(seed,k),P,g.arch)}
-return g}
+g.doors={mask:maskFor(g.arch)};return g}
+/* ═══ §3b ДВЕРИ · МАСКИ И СХЕМЫ ═══ */
+const DLAY={end:{n:'ТУПИК',m:[1,2,4,8]},line:{n:'СКВОЗНОЙ',m:[3,12]},corner:{n:'УГОЛ',m:[5,9,6,10]},tee:{n:'ТРОЙНИК',m:[7,11,13,14]},cross:{n:'КРЕСТ',m:[15]}};
+const DCNT=['auto','1','2','3','4'];
+function archMask(a){return a==='straight'?3:a==='turn'?5:a==='tee'?7:15}
+function roomMaskDefault(a){const D=(ROOMSZ[a]||{}).doors||'S';let m=0;
+if(D.indexOf('S')>=0)m|=1;if(D.indexOf('N')>=0)m|=2;if(D.indexOf('E')>=0)m|=4;if(D.indexOf('W')>=0)m|=8;return m||1}
+function maskFor(a){
+const cnt=S.doorCount||'auto',lay=S.doorLayout||'auto';
+const room=!!ROOMSZ[a];
+if(!room&&cnt==='auto'&&lay==='auto')return archMask(a);
+let pool=[];
+if(lay!=='auto'&&DLAY[lay])pool=DLAY[lay].m.slice();
+else for(let m=1;m<16;m++)pool.push(m);
+if(cnt!=='auto'){const n=+cnt;pool=pool.filter(m=>bitCount(m)===n)}
+if(!pool.length)pool=[room?roomMaskDefault(a):archMask(a)];
+return pool[rngFor(genes?genes.seed:'x','doors')()*pool.length|0]}
+function bitCount(m){let n=0;for(let b=0;b<4;b++)if(m&(1<<b))n++;return n}
+function doorInfo(m){const n=bitCount(m);let nm='—';
+for(const k in DLAY)if(DLAY[k].m.indexOf(m)>=0){nm=DLAY[k].n;break}
+return{n,nm}}
+function syncDoors(){
+const c=S.doorCount,l=S.doorLayout;
+const cs=$('doorCountSel'),ls=$('doorLayoutSel');if(!cs||!ls)return;
+cs.value=c;ls.value=l;
+for(const o of ls.options){const k=o.value;
+o.disabled=(k!=='auto'&&c!=='auto'&&DLAY[k]&&DLAY[k].m.every(m=>bitCount(m)!==+c))}
+for(const o of cs.options){const k=o.value;
+o.disabled=(k!=='auto'&&l!=='auto'&&DLAY[l]&&DLAY[l].m.every(m=>bitCount(m)!==+k))}}
 /* ═══ §4 СОСТОЯНИЕ ═══ */
 let genes=null,PARTS=[],GROUPS=[{rot:0,off:[0,0,0]}],STATS=null,BBOX=null,AUD=null,REPORT=null,PORTS=[];
 const G={t:0,mech:0,mechT:0,rot:0,fps:60,fld:1};
@@ -751,20 +782,42 @@ const js=[...new Set(cellsArr(sh).map(c=>c[1]))].sort((a,b)=>a-b);
 const out=[];for(const j of js)for(const[a,b]of axisRuns(sh,'x',j))out.push({j,a,b});
 return out}
 function portsFor(sh,g){
-const H=g.form.h*M,pw=g.ports.pw,ph=Math.min(g.ports.ph,g.form.h-1)*M;
-const out=[],hw=sh.hw,hl=sh.hl,arm=sh.arm;
+const H=g.form.h*M,out=[],hw=sh.hw,hl=sh.hl,arm=sh.arm;
 const k=Math.max(4,Math.round(8*(S.mesh/100)));
-const mk=(d,fixed,a,b)=>{
-const run={d,di:d==='E'?1:d==='W'?-1:0,dj:d==='N'?1:d==='S'?-1:0,fixed,a,b};
-const fr=runFrame(run,H);
-const prof=portProfile(g.ports.kind,pw*M*.5,ph*.5,k),bb=bboxOf(prof);
-out.push({d,run,fr,k,prof,bw:bb[0],bh:bb[1],hw:pw*M*.5,hh:ph*.5,
-center:add(fr.c,[0,ph*.5-H*.5,0]),n:fr.N,kind:g.ports.kind})};
-if(isRoom(g.arch))return roomPorts(sh,g);
-mk('S',-hl,-1,0);
-if(g.arch!=='turn')mk('N',hl,-1,0);
-if(g.arch!=='straight')mk('E',hw+arm,-1,0);
-if(g.arch==='cross')mk('W',-hw-arm,-1,0);
+const room=!!ROOMSZ[g.arch];
+const mask=(g.doors&&g.doors.mask)||(room?roomMaskDefault(g.arch):archMask(g.arch));
+let iMin=1e9,iMax=-1e9,jMin=1e9,jMax=-1e9;
+for(const[i,j]of cellsArr(sh)){if(i<iMin)iMin=i;if(i>iMax)iMax=i;if(j<jMin)jMin=j;if(j>jMax)jMax=j}
+const wallAt=d=>{
+const ax=(d==='E'||d==='W')?'z':'x';
+const fx=d==='E'?iMax:d==='W'?iMin:d==='N'?jMax:jMin;
+const runs=axisRuns(sh,ax,fx);let sp=null;
+for(const r of runs)if(r[0]<=0&&r[1]>=0){sp=r;break}
+if(!sp){let bd=1e9;for(const r of runs){const dd=Math.min(Math.abs(r[0]),Math.abs(r[1]));if(dd<bd){bd=dd;sp=r}}}
+return{fx,sp}};
+const put=(d,pw0,ph0)=>{
+const W=wallAt(d);if(!W.sp)return;
+const sa=W.sp[0],sb=W.sp[1],len=sb-sa+1;
+const pw=clamp(Math.round(pw0),2,len),ph=clamp(Math.round(ph0),3,g.form.h-1);
+const c0=clamp(0,sa+((pw-1)>>1),sb-(pw>>1));
+const a=c0-(pw>>1),b=a+pw-1;
+const run={d,di:d==='E'?1:d==='W'?-1:0,dj:d==='N'?1:d==='S'?-1:0,fixed:W.fx,a,b};
+const fr=runFrame(run,H),bw=pw*M*.5,bh=ph*M*.5;
+let prof;
+if(room){const ch=Math.min(bw,bh)*.10;
+prof=[[-bw+ch,-bh],[bw-ch,-bh],[bw,-bh+ch],[bw,bh-ch],[bw-ch,bh],[-bw+ch,bh],[-bw,bh-ch],[-bw,-bh+ch]]}
+else prof=portProfile(g.ports.kind,bw,bh,k);
+const bb=bboxOf(prof);
+out.push({d,run,fr,k,prof,bw:bb[0],bh:bb[1],hw:bw,hh:bh,
+center:add(fr.c,[0,bh-H*.5,0]),n:fr.N,kind:room?0:g.ports.kind})};
+const Q=room?ROOMSZ[g.arch]:null;
+const pwS=room?Q.pw:g.ports.pw,phS=room?Q.ph:g.ports.ph;
+const pwE=room?(Q.side?Q.side[0]:Q.pw):g.ports.pw,phE=room?(Q.side?Q.side[1]:Q.ph):g.ports.ph;
+if(mask&1)put('S',pwS,phS);
+if(mask&2)put('N',pwS,phS);
+if(mask&4)put('E',pwE,phE);
+if(mask&8)put('W',pwE,phE);
+if(!out.length)put('S',pwS,phS);
 return out}
 function routeCells(sh,g){
 const Rt=new Set(),hw=sh.hw,hl=sh.hl,arm=sh.arm;
@@ -787,6 +840,7 @@ const regSolid=(c,h)=>{if(AUD)AUD.solids.push({c:c.slice(),h:h.slice()})};
 /* ═══ §9 СБОРКА ═══ */
 function buildUnit(){
 audInit();PARTS=[];GROUPS=[{rot:0,off:[0,0,0]}];PORTS=[];NAVSEG=[];
+if(S.chain&&genes&&genes.doors&&bitCount(genes.doors.mask)<2){S.chain=false;$('aChain').classList.remove('pri');toast('ЦЕПЬ ВЫКЛ · у отсека одна дверь','warn')}
 buildSegment(genes,0);
 if(S.chain&&!isRoom(genes.arch)){
 let prev=PORTS[0].out;
@@ -2128,7 +2182,9 @@ const cc=add(c,mul(n,.02)),dn=.22;
 const bx=Math.abs(U[0])*p.bw+Math.abs(n[0])*dn,bz=Math.abs(U[2])*p.bw+Math.abs(n[2])*dn;
 FP.gates.push({gi,d:p.d,fld:p.kind===2,x0:cc[0]-bx,x1:cc[0]+bx,z0:cc[2]-bz,z1:cc[2]+bz,c})}}
 const s0=NAVSEG[0];
-if(s0&&s0.ports[0]){const p=s0.ports[0],q=add(p.center,mul(p.n,-1.5));
+if(s0&&s0.ports[0]&&GROUPS.length===1){const p=s0.ports[0],q=add(p.center,mul(p.n,1.5));
+FP.spawn=[q[0],q[2]];FP.spawnYaw=Math.atan2(p.n[0],p.n[2])}
+else if(s0&&s0.ports[0]){const p=s0.ports[0],q=add(p.center,mul(p.n,-1.5));
 FP.spawn=[q[0],q[2]];FP.spawnYaw=Math.atan2(-p.n[0],-p.n[2])}
 else{FP.spawn=[BBOX.c[0],BBOX.c[2]];FP.spawnYaw=0}
 if(FP.on)fpRespawn()}
@@ -2314,6 +2370,7 @@ $('hudName').textContent=g.name;
 $('hudSub').textContent='«'+A.n+'» · '+HULL_NAME[g.hull.type]+' · '+FLOOR_NAME[g.hull.floor]+' · БОРТ '+g.reg;
 $('seedTxt').textContent=seed;$('seedInput').value=seed;
 $('archName').textContent=A.n;$('psReg').textContent=g.reg;
+const di=doorInfo(g.doors?g.doors.mask:15);$('roDoors').textContent=di.n+' · '+di.nm;
 $('archSel').value=S.arch;
 refreshPassport();syncMech();
 if(!opts.silent){
@@ -2344,7 +2401,9 @@ $('bMech').textContent=open?'ЗАКРЫТЬ ПРИВОД · SPACE':'ПУСТИТ
 function toggleExplode(){audio();S.explode=S.explode>2?0:65;
 $('sExplode').value=S.explode;$('vExplode').textContent=S.explode+'%';rangeFill($('sExplode'));
 SND.servo();toast(S.explode?'РАЗНОС · сборочный вид':'СБОРКА',S.explode?'good':'');save()}
-function toggleChain(){audio();S.chain=!S.chain;
+function toggleChain(){audio();
+if(!S.chain&&AUD&&AUD.ports.length<2){toast('ЦЕПЬ НЕЛЬЗЯ · одна дверь, нужен сквозной отсек','bad');SND.deny();return}
+S.chain=!S.chain;
 $('aChain').classList.toggle('pri',S.chain);
 rebuild();SND.clank();toast(S.chain?'ЦЕПЬ · три отсека по снапам':'ОДИН ОТСЕК','good');save()}
 function auditNow(){audio();runAudit();
@@ -2457,6 +2516,12 @@ document.querySelectorAll('#segState button').forEach(b=>b.addEventListener('cli
 $('selQ').addEventListener('change',()=>{audio();S.quality=$('selQ').value;R.bg=null;resize();save();SND.tick()});
 $('archSel').addEventListener('change',()=>{audio();S.arch=$('archSel').value;save();generate()});
 $('presetSel').addEventListener('change',()=>{audio();S.preset=$('presetSel').value;save();generate()});
+$('doorCountSel').addEventListener('change',()=>{audio();S.doorCount=$('doorCountSel').value;
+if(S.doorLayout!=='auto'&&S.doorCount!=='auto'&&DLAY[S.doorLayout]&&DLAY[S.doorLayout].m.every(m=>bitCount(m)!==+S.doorCount))S.doorLayout='auto';
+syncDoors();save();generate()});
+$('doorLayoutSel').addEventListener('change',()=>{audio();S.doorLayout=$('doorLayoutSel').value;
+if(S.doorCount!=='auto'&&S.doorLayout!=='auto'&&DLAY[S.doorLayout]&&DLAY[S.doorLayout].m.every(m=>bitCount(m)!==+S.doorCount))S.doorCount='auto';
+syncDoors();save();generate()});
 $('seedInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();audio();
 const v=$('seedInput').value.trim();generate(v?{seed:v,exact:true}:{});$('seedInput').blur()}});
 function wire(id,fn){const b=$(id);b.addEventListener('click',e=>{audio();fn(e);b.blur()})}
@@ -2507,6 +2572,7 @@ TOGGLES.forEach(([id,k2])=>$(id).checked=S[k2]);
 document.querySelectorAll('#segMode button').forEach(b=>b.classList.toggle('on',b.dataset.mode===S.mode));
 document.querySelectorAll('#segState button').forEach(b=>b.classList.toggle('on',b.dataset.s===S.state));
 $('selQ').value=S.quality;$('archSel').value=S.arch;$('presetSel').value=S.preset;
+$('doorCountSel').value=S.doorCount;$('doorLayoutSel').value=S.doorLayout;syncDoors();
 $('stateName').textContent=STATE_NAME[S.state];
 $('aChain').classList.toggle('pri',S.chain);
 stage.classList.toggle('nocrt',!S.crt);
@@ -2553,11 +2619,14 @@ genes:JSON.parse(JSON.stringify(genes))});
 if(hangar.length>28)hangar.length=28;
 saveHangarLS();renderHangar();SND.save();toast('В АНГАРЕ · '+genes.name,'good')}
 function seedHangar(){
-[['FARV7','straight','standard'],['SHTEK2','turn','standard'],['TRAKT9','tee','trunk'],['GAL4','cross','compact'],
-['KAYUTA1','room','standard'],['ZAL2','hall','trunk'],['KLAD3','store','compact'],['TEH4','tech','standard'],['LAB5','lab','standard'],['BOKS6','bay','trunk']]
-.forEach(([sd,ar,ps])=>{if(hangar.some(x=>x.seed===sd))return;
+[['FARV7','straight','standard',0],['SHTEK2','turn','standard',0],['TRAKT9','tee','trunk',0],['GAL4','cross','compact',0],
+['KAYUTA1','room','standard',0],['ZAL2','hall','trunk',0],['SKLAD3','store','standard',0],['TEH4','tech','standard',0],
+['LAB5','lab','standard',0],['ANGAR6','bay','trunk',0],
+['TUP1','store','standard',1],['TUP2','tech','standard',2],['TUP3','lab','standard',4],['TUP4','room','standard',8]]
+.forEach(([sd,ar,ps,mk])=>{if(hangar.some(x=>x.seed===sd))return;
 const keep=S.arch,kp=S.preset;S.arch=ar;S.preset=ps;
 const g=rollGenes(sd,true,PRESET[ps]);S.arch=keep;S.preset=kp;
+if(mk)g.doors={mask:mk};
 const id=makeIdentity(sd,ar);g.name=id.name;g.reg=id.reg;
 hangar.push({id:Math.random().toString(36).slice(2,9),ts:Date.now(),name:g.name,reg:g.reg,
 arch:ar,seed:sd,preset:ps,detail:60,wear:20,state:'norm',genes:g})});
@@ -2594,6 +2663,7 @@ const g=d.genes;
 if(g&&g.form&&g.hull&&g.seed){genes=JSON.parse(JSON.stringify(g));
 if(!genes.arch)genes.arch=S.arch==='auto'?'straight':S.arch;
 if(genes.hull.cove==null)genes.hull.cove=!!genes.hull.vault;
+if(!genes.doors||!genes.doors.mask)genes.doors={mask:ROOMSZ[genes.arch]?roomMaskDefault(genes.arch):archMask(genes.arch)};
 if(!genes.name||!genes.reg){const id=makeIdentity(genes.seed,genes.arch);
 genes.name=genes.name||id.name;genes.reg=genes.reg||id.reg}
 buildUnit();syncUI();refreshPassport();
@@ -2710,7 +2780,7 @@ function save(){clearTimeout(saveT);
 saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify({S:{pal:S.pal,width:S.width,glow:S.glow,
 cue:S.cue,inner:S.inner,shell:S.shell,glass:S.glass,mesh:S.mesh,nodes:S.nodes,sides:S.sides,opaque:S.opaque,mode:S.mode,
 stars:S.stars,grid:S.grid,route:S.route,spin:S.spin,crt:S.crt,quality:S.quality,sound:S.sound,cut:S.cut,
-arch:S.arch,preset:S.preset,detail:S.detail,wear:S.wear,power:S.power,auto:S.auto,mspd:S.mspd,
+arch:S.arch,preset:S.preset,doorCount:S.doorCount,doorLayout:S.doorLayout,detail:S.detail,wear:S.wear,power:S.power,auto:S.auto,mspd:S.mspd,
 explode:S.explode,chain:S.chain,state:S.state,
 fpEye:S.fpEye,fpSpeed:S.fpSpeed,fpFov:S.fpFov,fpSens:S.fpSens,fpBob:S.fpBob,fpClip:S.fpClip,fpMap:S.fpMap,fpStep:S.fpStep,
 fieldOn:S.fieldOn,fieldPow:S.fieldPow,fieldWave:S.fieldWave,fieldRim:S.fieldRim,locks:S.locks},lastSeed:genes?genes.seed:null,hist}))}
@@ -2723,7 +2793,7 @@ if(MODE_NAME[s.mode])S.mode=s.mode;
 if(QUAL[s.quality])S.quality=s.quality;
 if(s.preset&&PRESET[s.preset])S.preset=s.preset;
 if(s.state&&STATE_NAME[s.state])S.state=s.state;
-['width','glow','cue','inner','shell','glass','mesh','stars','detail','wear','mspd','explode','fpEye','fpSpeed','fpFov','fpSens','fieldPow','fieldWave','fieldRim'].forEach(k=>{
+['width','glow','cue','inner','shell','glass','mesh','stars','detail','wear','mspd','explode','fpEye','fpSpeed','fpFov','fpSens','fieldPow','fieldWave','fieldRim','doorCount','doorLayout'].forEach(k=>{
 if(typeof s[k]==='number'&&isFinite(s[k]))S[k]=s[k]});
 ['nodes','grid','route','spin','crt','sound','power','auto','chain','sides','opaque','cut','fieldOn','fpBob','fpClip','fpMap','fpStep'].forEach(k=>{
 if(typeof s[k]==='boolean')S[k]=s[k]});
@@ -2732,6 +2802,8 @@ S.mspd=clamp(Math.round(S.mspd),20,250);S.explode=clamp(Math.round(S.explode),0,
 S.mesh=clamp(Math.round(S.mesh/5)*5,50,100);S.width=clamp(S.width,.6,3);
 ['glow','cue','inner','stars','glass'].forEach(k=>S[k]=clamp(Math.round(S[k]),0,100));
 S.shell=clamp(Math.round(S.shell),25,100);
+if(DCNT.indexOf(S.doorCount)<0)S.doorCount='auto';
+if(S.doorLayout!=='auto'&&!DLAY[S.doorLayout])S.doorLayout='auto';
 S.fpEye=clamp(Math.round(S.fpEye),120,195);S.fpSpeed=clamp(Math.round(S.fpSpeed),40,260);
 S.fpFov=clamp(Math.round(S.fpFov),70,130);S.fpSens=clamp(Math.round(S.fpSens),30,220);
 S.fieldPow=clamp(Math.round(S.fieldPow),10,140);S.fieldWave=clamp(Math.round(S.fieldWave),0,250);
