@@ -477,19 +477,42 @@ S.locks={form:false,hull:false,ports:false,infra:false,light:false,mark:false};
 const MODE_NAME={wire:'КАРКАС',shell:'ПАНЦИРЬ',solid:'ТЕЛО',ghost:'ПРИЗРАК',holo:'ГОЛО'};
 const LOCK_NAME={form:'ФОРМА',hull:'КОРПУС',ports:'ПОРТЫ',infra:'ТРАССЫ',light:'СВЕТ',mark:'МАРКИРОВКА'};
 const STATE_NAME={norm:'ШТАТНЫЙ',alarm:'ТРЕВОГА',dark:'ОБЕСТОЧЕН',derelict:'ЗАБРОШЕН',breach:'РАЗГЕРМЕТИЗАЦИЯ'};
-const ARCH=[{id:'straight',n:'ПРЯМАЯ',pre:'КР'},{id:'turn',n:'ПОВОРОТ · L',pre:'УГ'},{id:'tee',n:'РАЗВИЛКА · T',pre:'ТР'},{id:'cross',n:'КРЕСТОВИНА',pre:'КС'}];
+const ARCH=[{id:'straight',n:'ПРЯМАЯ',pre:'КР'},{id:'turn',n:'ПОВОРОТ · L',pre:'УГ'},{id:'tee',n:'РАЗВИЛКА · T',pre:'ТР'},{id:'cross',n:'КРЕСТОВИНА',pre:'КС'},
+{id:'room',n:'КОМНАТА · КАЮТА',pre:'КМ'},{id:'hall',n:'ЗАЛ · ПАЛУБА',pre:'ЗЛ'},{id:'store',n:'СКЛАД · ХРАНИЛИЩЕ',pre:'СК'},{id:'tech',n:'ТЕХНИЧЕСКИЙ ОТСЕК',pre:'ТХ'},
+{id:'lab',n:'ЛАБОРАТОРИЯ · МЕДБЛОК',pre:'ЛБ'},{id:'bay',n:'АНГАР · ДОК',pre:'АН'}];
 const archById=id=>ARCH.find(a=>a.id===id)||ARCH[0];
 const PRESET={compact:{w:[3,3],len:[4,6],arm:[3,4],h:[4,4]},standard:{w:[3,5],len:[6,10],arm:[3,6],h:[4,5]},trunk:{w:[5,6],len:[8,13],arm:[5,8],h:[5,6]}};
+/* ═══ НОВЫЕ ОТСЕКИ ═══ */
+const ROOMKIND={room:1,hall:1,store:1,tech:1,lab:1,bay:1};
+const ROOMSZ={
+room:{w:[11,15],len:[14,20],h:[6,7],pw:3,ph:4,side:[3,4],doors:'SN'},
+hall:{w:[25,33],len:[38,52],h:[11,15],pw:6,ph:6,side:[3,4],doors:'SNEW'},
+store:{w:[21,29],len:[30,44],h:[11,15],pw:8,ph:8,side:[3,4],doors:'SN'},
+tech:{w:[21,29],len:[26,38],h:[13,18],pw:5,ph:6,side:[3,4],doors:'SEW'},
+lab:{w:[15,23],len:[20,32],h:[8,11],pw:4,ph:5,side:[3,4],doors:'SN'},
+bay:{w:[52,64],len:[80,96],h:[26,34],pw:24,ph:20,side:[3,4],doors:'SNEW'}};
+const ROOMNOUNS={
+room:['КАЮТА','КОМНАТА','КУБРИК','ЖИЛОЙ БЛОК','КАМЕРА'],
+hall:['ЗАЛ','ПАЛУБА','АТРИУМ','СВОД','ПЛАЦ'],
+store:['СКЛАД','ХРАНИЛИЩЕ','ТРЮМ','РЕЗЕРВ','КЛАДОВАЯ'],
+tech:['ТЕХОТСЕК','МАШИННЫЙ','ЭНЕРГОБЛОК','УЗЕЛ','КОТЕЛЬНАЯ'],
+lab:['ЛАБОРАТОРИЯ','МЕДБЛОК','ОПЫТНАЯ','ЧИСТАЯ','ИССЛЕД'],
+bay:['АНГАР','ДОК','ЭЛЛИНГ','СТАПЕЛЬ','ПЛОЩАДКА']};
 const HULL_NAME=['ШПАНГОУТ','ДВОЙНАЯ ОБШИВКА','СТРИНГЕР'];
 const FLOOR_NAME=['РЕШЁТКА','СПЛОШНОЙ','ФАЛЬШПОЛ'];
 const NOUNS=['ФАРВАТЕР','ШПАНГОУТ','ТРАКТ','ПРОХОД','ГАЛЕРЕЯ','МАГИСТРАЛЬ','КОРИДОР','ШТРЕК','ОБХОД','ПАССАЖ','КУЛУАР','ХОД','ЛИНИЯ','РУКАВ','СТВОР','ПОЯС','ТРАП','ЛАРЕЦ','ТРАНШЕЯ','НУЖДА'];
 const PR={faceFill:'#0b0510',coreMix:[]};
 /* ═══ §3 ГЕНЫ ═══ */
 const ROLL={
-form:(r,P)=>({kind:r()*4|0,w:P.w[0]+(r()*(P.w[1]-P.w[0]+1)|0),len:P.len[0]+(r()*(P.len[1]-P.len[0]+1)|0),
-arm:P.arm[0]+(r()*(P.arm[1]-P.arm[0]+1)|0),h:P.h[0]+(r()*(P.h[1]-P.h[0]+1)|0)}),
+form:(r,P,arch)=>{
+if(isRoom(arch)){const Q=ROOMSZ[arch],f=P===PRESET.compact?.72:P===PRESET.trunk?1.25:1;
+const pk=(a,mx)=>{const v=Math.round((a[0]+(r()*(a[1]-a[0]+1)|0))*f);return clamp(v,3,mx)};
+let w=pk(Q.w,72);if(!(w%2))w+=1;
+return{kind:0,w:w,len:pk(Q.len,110),arm:0,h:clamp(Math.round((Q.h[0]+(r()*(Q.h[1]-Q.h[0]+1)|0))*(f*.5+.5)),4,40)}}
+return{kind:r()*4|0,w:P.w[0]+(r()*(P.w[1]-P.w[0]+1)|0),len:P.len[0]+(r()*(P.len[1]-P.len[0]+1)|0),
+arm:P.arm[0]+(r()*(P.arm[1]-P.arm[0]+1)|0),h:P.h[0]+(r()*(P.h[1]-P.h[0]+1)|0)}},
 hull:r=>({type:r()*3|0,floor:r()*3|0,cove:r()<.45,rib:1+(r()*2|0),gap:.17+r()*.06,panel:r()*6|0}),
-ports:r=>({kind:r()*3|0,ph:3+(r()*2|0),pw:2,frame:r()<.7,wheel:r()<.5,glass:r()<.6}),
+ports:(r,P,arch)=>isRoom(arch)?{kind:0,ph:ROOMSZ[arch].ph,pw:ROOMSZ[arch].pw,frame:true,wheel:false,glass:r()<.62}:{kind:r()*3|0,ph:3+(r()*2|0),pw:2,frame:r()<.7,wheel:r()<.5,glass:r()<.6},
 infra:r=>({pipe:r()<.8,tray:r()<.9,duct:r()<.65,np:1+(r()*3|0),rail:r()<.55,dens:.45+r()*.55}),
 light:r=>({strip:r()<.9,beacon:r()<.75,guide:r()<.9,n:2+(r()*4|0),ph:[r()*6,r()*6,r()*6]}),
 mark:r=>({code:r()<.9,haz:r()<.65,band:r()<.6,arrow:r()<.75,niche:r()<.75,sign:r()<.85,num:1+(r()*90|0)})};
@@ -497,7 +520,7 @@ function rollGenes(seed,exact,P){
 const g={seed,arch:S.arch==='auto'?ARCH[rngFor(seed,'arch')()*ARCH.length|0].id:S.arch};
 for(const k in ROLL){
 if(!exact&&S.locks[k]&&genes&&genes[k]&&genes.arch===g.arch)g[k]=genes[k];
-else g[k]=ROLL[k](rngFor(seed,k),P)}
+else g[k]=ROLL[k](rngFor(seed,k),P,g.arch)}
 return g}
 /* ═══ §4 СОСТОЯНИЕ ═══ */
 let genes=null,PARTS=[],GROUPS=[{rot:0,off:[0,0,0]}],STATS=null,BBOX=null,AUD=null,REPORT=null,PORTS=[];
@@ -685,6 +708,7 @@ const cw=(i,j)=>[i*M,0,j*M];
 function shapeCells(kind,w,len,arm){
 const hw=(w-1)>>1,hl=len>>1,St=new Set();
 const rect=(i0,i1,j0,j1)=>{for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++)St.add(key(i,j))};
+if(isRoom(kind)){rect(-hw,hw,-hl,hl);return{set:St,hw,hl,arm:0}}
 if(kind==='turn'){rect(-hw,hw,-hl,hw);rect(hw+1,hw+arm,-hw,hw)}
 else{rect(-hw,hw,-hl,hl);
 if(kind!=='straight')rect(hw+1,hw+arm,-hw,hw);
@@ -736,6 +760,7 @@ const fr=runFrame(run,H);
 const prof=portProfile(g.ports.kind,pw*M*.5,ph*.5,k),bb=bboxOf(prof);
 out.push({d,run,fr,k,prof,bw:bb[0],bh:bb[1],hw:pw*M*.5,hh:ph*.5,
 center:add(fr.c,[0,ph*.5-H*.5,0]),n:fr.N,kind:g.ports.kind})};
+if(isRoom(g.arch))return roomPorts(sh,g);
 mk('S',-hl,-1,0);
 if(g.arch!=='turn')mk('N',hl,-1,0);
 if(g.arch!=='straight')mk('E',hw+arm,-1,0);
@@ -743,6 +768,7 @@ if(g.arch==='cross')mk('W',-hw-arm,-1,0);
 return out}
 function routeCells(sh,g){
 const Rt=new Set(),hw=sh.hw,hl=sh.hl,arm=sh.arm;
+if(isRoom(g.arch)){for(let i=-hw;i<=hw;i++)for(let j=-hl;j<=hl;j++)if((i===-1||i===0||j===-1||j===0)&&sh.set.has(key(i,j)))Rt.add(key(i,j));return Rt}
 for(let i=-hw;i<=hw;i++)for(let j=-hw;j<=hw;j++)if(sh.set.has(key(i,j)))Rt.add(key(i,j));
 for(let j=-hl;j<=hl;j++)for(let i=-1;i<=0;i++)if(sh.set.has(key(i,j)))Rt.add(key(i,j));
 if(g.arch!=='straight')for(let i=-hw;i<=hw+arm;i++)for(let j=-1;j<=0;j++)if(sh.set.has(key(i,j)))Rt.add(key(i,j));
@@ -762,7 +788,7 @@ const regSolid=(c,h)=>{if(AUD)AUD.solids.push({c:c.slice(),h:h.slice()})};
 function buildUnit(){
 audInit();PARTS=[];GROUPS=[{rot:0,off:[0,0,0]}];PORTS=[];NAVSEG=[];
 buildSegment(genes,0);
-if(S.chain){
+if(S.chain&&!isRoom(genes.arch)){
 let prev=PORTS[0].out;
 for(let n=1;n<3;n++){
 const sd=(genes.seed.slice(0,18)+'-'+n).toUpperCase();
@@ -784,10 +810,10 @@ if(AUD){AUD.cells+=cells.length;for(const k of route)AUD.route.add(gi+'|'+k)}
 NAVSEG[gi]={cells:[...sh.set],ports};
 const C={g,gi,A,sh,H,cells,route,ports,r:rngFor(g.seed+gi,'build'),det:S.detail/100,we:S.wear/100,
 hw:sh.hw,hl:sh.hl,arm:sh.arm,runs:wallRuns(sh)};
-buildFloor(C);buildCeil(C);buildWalls(C);buildInfra(C);buildLight(C);buildMark(C);buildState(C);
+buildFloor(C);buildCeil(C);buildWalls(C);buildInfra(C);buildLight(C);buildMark(C);buildState(C);if(isRoom(g.arch))roomDeck(C);
 PORTS[gi]={inc:ports[0],out:ports[1]||ports[0]}}
 /* ——— ПОЛ: настил + замкнутый подпол с юбкой по контуру ——— */
-function buildFloor(C){
+function buildFloor(C){if(isRoom(C.g.arch)){roomFloor(C);return}
 const{g,gi,H,r,we}=C,HL=g.hull,ft=HL.floor;
 const dep=ft===2?.26:ft===0?.12:.06;
 /* настил по клеткам — ниже */
@@ -816,7 +842,7 @@ else{rivets(T,cc,U,V,w*.84,h*.84,2);for(const e of[-1,1])tick(T,q(e*w*.6,0),[0,.
 if(we>.15&&r()<we)wear(T,cc,U,V,w*.8,h*.8,1+(we*3|0),r);
 if(C.g.light.guide&&C.route.has(key(i,j)))emit(T,[c[0],.006,c[2]],Z,X,M*.055,M*.42,'guide')}}
 /* ——— ПОТОЛОК: плита по прогонам + подшивка вплотную ——— */
-function buildCeil(C){
+function buildCeil(C){if(isRoom(C.g.arch)){roomCeil(C);return}
 const{g,gi,H,r}=C,HL=g.hull;
 /* свод по клеткам — ниже */
 /* юбка свода по клеткам — ниже */
@@ -870,7 +896,7 @@ const inPort=(t,y)=>port&&Math.abs(t-du)<port.bw+th+.02&&Math.abs(y-dv)<port.bh+
 const nRib=Math.min(14,Math.max(2,Math.round(fr.hu*2/(M/HL.rib))));
 for(let k=0;k<=nRib;k++){
 const t=-fr.hu+2*fr.hu*k/nRib;
-if(inPort(t,0))continue;
+if(inPort(t,dv))continue;
 const c=add(add(cIn,mul(U,t)),mul(N,-.035));
 if(ty===0)obox(P,c,U,V,N,.028,hv-.01,.035,add(cIn,mul(U,t)));
 else if(ty===2&&k%2===0)obox(P,c,U,V,N,.02,hv-.02,.028,add(cIn,mul(U,t)))}
@@ -904,6 +930,7 @@ const Ui=mul(U,-1);
 const qi=loc(add(cIn,mul(N,-.004)),Ui,V);
 const bands=port?[[-hu,du-port.bw-th-.03],[du+port.bw+th+.03,hu]]:[[-hu,hu]];
 for(const[a,b]of bands){if(b-a<.12)continue;
+if(isRoom(g.arch)){wallBays(P,C,run,cIn,U,Ui,V,N,hv,a,b,qi,r,det);continue}
 const m=(a+b)*.5,w=(b-a)*.5*.92;
 rectP(P,qi(-m,0),Ui,V,w,hv*.9,false);
 if(det>.3)detail(P,qi(-m,0,.002),Ui,V,w*.94,hv*.86,(HL.panel+run.fixed+3)%6,r)}
@@ -918,7 +945,7 @@ if(g.ports.glass&&!port&&fr.hu>M*1.1&&AUD.glass<8){
 const gc=add(add(cIn,[0,.30,0]),mul(N,-.028));
 ringP(P,gc,Ui,V,.19,12);glass(P,gc,Ui,V,.155,.155);AUD.glass++;
 boltsC(P,add(gc,mul(N,-.008)),Ui,V,.22,6)}
-if(port)buildPort(C,port,fr,cIn,hu,hv,gi,du,dv,th)}}
+if(port){if(isRoom(g.arch))buildDoorPort(C,port,fr,cIn,hu,hv,gi,du,dv,th);else buildPort(C,port,fr,cIn,hu,hv,gi,du,dv,th)}}}
 function buildPort(C,port,fr,cIn,hu,hv,gi,du,dv,th){
 const{g,r}=C,po=g.ports,N=fr.N,U=fr.U,V=fr.V;
 const c=add(add(cIn,mul(U,du)),mul(V,dv));
@@ -1008,6 +1035,223 @@ panel(SP,sc,U,V,.15,.05,3,r,.008);
 const q=loc(add(sc,mul(N,-.02)),U,V);
 poly(SP,[q(-.08,0),q(.02,0),q(.02,.028),q(.085,0),q(.02,-.028),q(.02,0)],1,mul(N,-1),false);
 if(g.mark.code)stencil(SP,add(add(sc,mul(V,-.032)),mul(N,-.02)),U,V,.075,.009,r)}}}
+/* ═══ §9b ПУСТЫЕ ОТСЕКИ · ГОЛЫЕ ОБЪЁМЫ ═══ */
+function isRoom(id){return !!ROOMKIND[id]}
+function at(c,U,V,N,u,v,n){return add(add(add(c,mul(U,u)),mul(V,v)),mul(N,n))}
+function dMax(){return (genes&&isRoom(genes.arch))?180:34}
+function roomTile(C){return clamp(Math.round(Math.max(C.hw*2+1,C.hl*2+1)/12),3,9)}
+function roomPorts(sh,g){
+const H=g.form.h*M,Q=ROOMSZ[g.arch],out=[],hw=sh.hw,hl=sh.hl;
+const k=Math.max(4,Math.round(8*(S.mesh/100)));
+const put=(d,fixed,pw0,ph0)=>{
+const lim=(d==='S'||d==='N')?hw*2+1:hl*2+1;
+const pw=clamp(Math.round(pw0),2,lim),ph=clamp(Math.round(ph0),3,g.form.h-1);
+const off=-(pw>>1),a=off,b=off+pw-1;
+const run={d,di:d==='E'?1:d==='W'?-1:0,dj:d==='N'?1:d==='S'?-1:0,fixed,a,b};
+const fr=runFrame(run,H),bw=pw*M*.5,bh=ph*M*.5,ch=Math.min(bw,bh)*.10;
+const prof=[[-bw+ch,-bh],[bw-ch,-bh],[bw,-bh+ch],[bw,bh-ch],[bw-ch,bh],[-bw+ch,bh],[-bw,bh-ch],[-bw,-bh+ch]];
+const bb=bboxOf(prof);
+out.push({d,run,fr,k,prof,bw:bb[0],bh:bb[1],hw:bw,hh:bh,center:add(fr.c,[0,bh-H*.5,0]),n:fr.N,kind:0})};
+const D=Q.doors;
+if(D.indexOf('S')>=0)put('S',-hl,Q.pw,Q.ph);
+if(D.indexOf('N')>=0)put('N',hl,Q.pw,Q.ph);
+if(D.indexOf('E')>=0)put('E',hw,Q.side[0],Q.side[1]);
+if(D.indexOf('W')>=0)put('W',-hw,Q.side[0],Q.side[1]);
+if(!out.length)put('S',-hl,Q.pw,Q.ph);
+return out}
+function roomFloor(C){
+const{g,gi,H,r,we}=C,HL=g.hull,ft=HL.floor,dep=ft===2?.26:ft===0?.12:.06;
+const T=roomTile(C),hw=C.hw,hl=C.hl,hd=(HL.type===1?HL.gap+.05:.05);
+regSurf([0,0,0],Z,X,99,99);
+for(let i0=-hw;i0<=hw;i0+=T)for(let j0=-hl;j0<=hl;j0+=T){
+const i1=Math.min(hw,i0+T-1),j1=Math.min(hl,j0+T-1);
+const cx=(i0+i1)*.5*M,cz=(j0+j1)*.5*M,hx=(i1-i0+1)*M*.5,hz=(j1-j0+1)*M*.5;
+const P=mkPart('настил'+gi+'_'+i0+'_'+j0,[cx*.02,.4,cz*.02],null,gi);
+obox(P,[cx,-dep-.02,cz],X,Y,Z,hx,.02,hz);
+obox(P,[cx,-.02,cz],X,Y,Z,hx,.02,hz);
+if(AUD)AUD.carriers.push({c:[cx,0,cz],U:Z,V:X,hu:hz,hv:hx});
+regCavO([cx,-dep*.5-.02,cz],X,Y,Z,hx,dep*.5,hz);
+const cc=[cx,.004,cz],w=hz*.94,h=hx*.94,q=loc(cc,Z,X);
+const eg=(p1,p2)=>{const p=q(p1[0],p1[1]),t=q(p2[0],p2[1]);P.eg(P.pt(p[0],p[1],p[2]),P.pt(t[0],t[1],t[2]),1,Y)};
+rectP(P,cc,Z,X,w,h,false);
+if(ft===0){const n=Math.max(3,Math.round(hz*2/.30)),m2=Math.max(2,Math.round(hx*2/.60));
+for(let a=1;a<n;a++){const t=-w+2*w*a/n;eg([t,-h*.94],[t,h*.94])}
+for(let a=1;a<m2;a++){const t=-h+2*h*a/m2;eg([-w*.94,t],[w*.94,t])}}
+else if(ft===1)detail(P,cc,Z,X,w*.92,h*.92,(HL.panel+i0+j0+12)%6,r);
+else{rivets(P,cc,Z,X,w*.86,h*.86,3);for(const e of[-1,1])tick(P,q(e*w*.6,0),[0,.012,0])}
+if(we>.15&&r()<we)wear(P,cc,Z,X,w*.8,h*.8,1+(we*3|0),r)}
+if(AUD)AUD.floor+=C.cells.length;
+const SK=mkPart('юбка·пол'+gi,[0,-.6,0],null,gi);
+for(const run of C.runs){const fr=runFrame(run,H);
+obox(SK,[fr.c[0]+fr.N[0]*hd*.5,-dep*.5-.02,fr.c[2]+fr.N[2]*hd*.5],fr.U,Y,fr.N,fr.hu+hd,dep*.5+.04,hd*.5,[fr.c[0],-dep*.5,fr.c[2]])}
+if(g.light.guide){const GP=mkPart('полоса·пол'+gi,[0,-.3,0],null,gi);
+for(let j=-hl;j<=hl;j+=2)emit(GP,[-M*.5,.006,j*M],Z,X,M*.055,M*.42,'guide');
+for(let i=-hw;i<=hw;i+=2)emit(GP,[i*M,.006,-M*.5],X,Z,M*.055,M*.42,'guide')}}
+function roomCeil(C){
+const{g,gi,H,r}=C,HL=g.hull,T=roomTile(C),hw=C.hw,hl=C.hl,hd=(HL.type===1?HL.gap+.05:.05);
+regSurf([0,H,0],X,Z,99,99);
+for(let i0=-hw;i0<=hw;i0+=T)for(let j0=-hl;j0<=hl;j0+=T){
+const i1=Math.min(hw,i0+T-1),j1=Math.min(hl,j0+T-1);
+const cx=(i0+i1)*.5*M,cz=(j0+j1)*.5*M,hx=(i1-i0+1)*M*.5,hz=(j1-j0+1)*M*.5;
+const P=mkPart('свод'+gi+'_'+i0+'_'+j0,[cx*.02,1.4,cz*.02],null,gi);
+obox(P,[cx,H-.02,cz],X,Y,Z,hx,.02,hz);
+if(j0%2===0)obox(P,[cx,H-.055,cz],X,Y,Z,hx,.022,.032);
+if(AUD)AUD.carriers.push({c:[cx,H,cz],U:X,V:Z,hu:hx,hv:hz});
+detail(P,[cx,H-.040,cz],X,Z,hx*.90,hz*.90,(HL.panel+i0+j0+12)%6,r)}
+if(AUD)AUD.ceil+=C.cells.length;
+const SK=mkPart('юбка·свод'+gi,[0,1.2,0],null,gi);
+for(const run of C.runs){const fr=runFrame(run,H);
+obox(SK,[fr.c[0]+fr.N[0]*hd*.5,H+.02,fr.c[2]+fr.N[2]*hd*.5],fr.U,Y,fr.N,fr.hu+hd,.05,hd*.5,[fr.c[0],H+.02,fr.c[2]]);
+if(HL.cove){const c=[fr.c[0]-fr.N[0]*.07,H-.14,fr.c[2]-fr.N[2]*.07];
+obox(SK,c,fr.U,Y,fr.N,fr.hu,.055,.07,c)}}
+roomTrusses(C)}
+function roomTrusses(C){
+const{gi,H}=C,x=(C.hw+.5)*M;
+if(x*2<11)return;
+const step=clamp(Math.round(x*2/M/3),6,16),yb=H-.62,yt=H-.13;
+const TP=mkPart('фермы'+gi,[0,1.6,0],null,gi);
+for(let j=-C.hl+step;j<C.hl;j+=step){
+const z=j*M;
+obox(TP,[0,yb,z],X,Y,Z,x,.05,.06);
+obox(TP,[0,yt,z],X,Y,Z,x,.04,.05);
+const n=Math.max(4,Math.round(x*2/1.8));
+for(let k=0;k<=n;k++){
+const t=-x+2*x*k/n,t2=clamp(-x+2*x*(k+(k%2?1:-1))/n,-x,x);
+TP.eg(TP.pt(t,yb+.05,z),TP.pt(t2,yt-.04,z),1,Y)}
+for(let k=0;k<=n;k+=2){const t=-x+2*x*k/n;cyl(TP,[t,yb+.05,z],[t,yt-.04,z],.022,4)}}}
+function wallBays(P,C,run,cIn,U,Ui,V,N,hv,a,b,qi,r,det){
+const HL=C.g.hull,span=b-a;
+if(span<.24)return;
+const n=Math.max(1,Math.round(span/3.6)),w=span/n;
+for(let k=0;k<n;k++){const m=a+w*(k+.5);
+rectP(P,qi(-m,0),Ui,V,w*.46,hv*.92,false);
+if(det>.25)detail(P,qi(-m,0,.002),Ui,V,w*.44,hv*.88,(HL.panel+k+run.fixed+9)%6,r)}}
+function roomDeck(C){
+const{g,gi}=C,kind=g.arch,hw=C.hw,hl=C.hl,W=(hw*2+1)*M,L=(hl*2+1)*M;
+const MP=mkPart('разметка·палуба'+gi,[0,-.4,.5],null,gi);
+const ln=(pts,open)=>{const arr=pts.map(p=>[p[0],.014,p[1]]);if(open)poly(MP,arr,1,Y,false);else poly(MP,arr,1,Y)};
+const bx=(cx,cz,hx,hz)=>ln([[cx-hx,cz-hz],[cx+hx,cz-hz],[cx+hx,cz+hz],[cx-hx,cz+hz]]);
+for(const p of C.ports){
+const b=add([p.center[0],0,p.center[2]],mul(p.n,-.55)),U2=p.fr.U;
+const a1=add(b,mul(U2,-p.bw*.92)),a2=add(b,mul(U2,p.bw*.92));
+const b1=add(a1,mul(p.n,-.34)),b2=add(a2,mul(p.n,-.34));
+ln([[a1[0],a1[2]],[a2[0],a2[2]],[b2[0],b2[2]],[b1[0],b1[2]]]);
+const nc=clamp(Math.round(p.bw*2/1.2),3,12);
+for(let t=0;t<nc;t++){const s1=add(b,mul(U2,p.bw*(-.86+1.72*(t+.5)/nc))),s2=add(add(s1,mul(p.n,-.30)),mul(U2,p.bw*.10));
+ln([[s1[0],s1[2]],[s2[0],s2[2]]],true)}}
+if(kind==='bay'){
+const rows=clamp(Math.floor(L/16),1,4),px=W*.24,pz=L/(rows+1);
+const hx=Math.min(W*.19,7),hz=Math.min(pz*.42,8);
+for(let a=0;a<2;a++)for(let b=0;b<rows;b++){
+const cx=(a?1:-1)*px,cz=-L*.5+pz*(b+1);
+bx(cx,cz,hx,hz);bx(cx,cz,hx*.82,hz*.82);
+ln([[cx-hx*.22,cz],[cx+hx*.22,cz]],true);ln([[cx,cz-hz*.22],[cx,cz+hz*.22]],true);
+for(const sx of[-1,1])for(const sz of[-1,1])ln([[cx+sx*hx,cz+sz*hz*.68],[cx+sx*hx*.68,cz+sz*hz]],true)}
+for(let z=-L*.5+1.2;z<L*.5-1.4;z+=2.4){const z2=Math.min(z+1.2,L*.5-1.2);
+ln([[-M*.5,z],[-M*.5,z2]],true);ln([[M*.5,z],[M*.5,z2]],true)}}
+else if(kind==='store'){
+const rows=clamp(Math.floor(L/8),2,6),hx=W*.16;
+for(const s of[-1,1])for(let b=0;b<rows;b++){
+const cx=s*W*.30,cz=-L*.5+(L/rows)*(b+.5),hz=(L/rows)*.40;
+bx(cx,cz,hx,hz);ln([[cx-hx,cz],[cx+hx,cz]],true)}}
+else if(kind==='tech'){
+const n=clamp(Math.floor(L/10),1,4),hx=W*.17;
+for(const s of[-1,1])for(let b=0;b<n;b++){
+const cx=s*W*.28,cz=-L*.5+(L/n)*(b+.5),hz=(L/n)*.38;
+bx(cx,cz,hx,hz);
+for(const sx of[-1,1])for(const sz of[-1,1]){const x0=cx+sx*hx,z0=cz+sz*hz;
+ln([[x0-sx*Math.min(hx*.45,1.1),z0],[x0,z0-sz*Math.min(hz*.45,1.1)]],true)}}}
+else if(kind==='hall'){
+bx(0,0,W*.5-1.2,L*.5-1.2);
+const rr=Math.min(W,L)*.16,pts=[];
+for(let k=0;k<28;k++){const a=k*TAU/28;pts.push([Math.cos(a)*rr,Math.sin(a)*rr])}
+ln(pts)}
+else if(kind==='lab'){bx(0,0,W*.5-.9,L*.5-.9);
+for(const s of[-1,1])bx(s*W*.26,0,W*.20,L*.16)}}
+function buildDoorPort(C,port,fr,cIn,hu,hv,gi,du,dv,th){
+const{g,r}=C,po=g.ports,N=fr.N,U=fr.U,V=fr.V;
+const c=add(add(cIn,mul(U,du)),mul(V,dv)),bw=port.bw,bh=port.bh;
+const big=bw>2.2||bh>3.2,fw=clamp(bw*.07,.05,.26),rf=clamp(bw*.022,.022,.10);
+const ch=Math.min(bw,bh)*.10,iw=bw-ch*1.2,ih=2*bh-ch*1.2;
+const FR=mkPart('дверь·рама'+gi+'_'+port.d,[N[0]*.5,0,N[2]*.5],null,gi);
+collar(FR,c,U,V,port.prof.map(p=>[p[0]*.985,p[1]*.985]),bw+fw*.4,bh+fw*.4,-.030,(g.hull.type===1?g.hull.gap:0)+th*2+.010);
+for(const s of[-1,1])obox(FR,at(c,U,V,N,s*(bw+fw*.5),0,-.02),U,V,N,fw*.5,bh+fw*.6,fw*.6,c);
+obox(FR,at(c,U,V,N,0,bh+fw*.5,-.02),U,V,N,bw+fw,fw*.5,fw*.6,c);
+obox(FR,at(c,U,V,N,0,-bh-.016,-.01),U,V,N,bw+fw,.018,fw*.8,c);
+cyl(FR,at(c,U,V,N,-bw-fw,bh+fw*1.4,.02),at(c,U,V,N,bw+fw,bh+fw*1.4,.02),rf,6);
+const nj=clamp(Math.round(bh/.55),3,26),nt=clamp(Math.round(bw/.55),3,30);
+for(const s of[-1,1])for(let t=0;t<=nj;t++)tick(FR,at(c,U,V,N,s*(bw+fw*.5),-bh+2*bh*t/nj,-.05),mul(N,-.014));
+for(let t=0;t<=nt;t++)tick(FR,at(c,U,V,N,-bw+2*bw*t/nt,bh+fw*.5,-.05),mul(N,-.014));
+const rec={name:port.d,profArea:parea(port.prof),leafArea:0,simple:polySimple(port.prof),
+fit:(du-bw>=-hu-1e-4&&du+bw<=hu+1e-4&&dv-bh>=-hv-1e-4&&dv+bh<=hv+1e-4),hw:0};
+const slide=bw*(big?1.04:1.06);
+for(const s of[-1,1]){
+const prof=leafProfile(port.prof,s);
+if(prof.length<3)continue;
+const LP=mkPart('дверь·створка'+gi+'_'+port.d+(s>0?'R':'L'),[s*.9,0,.3],{k:'slide',d:mul(U,s*slide)},gi);
+LP.clip={u:U,d:dot(c,U),hw:bw};
+const ix=poly(LP,prof.map(p=>at(c,U,V,N,p[0],p[1],.030)),0,mul(N,-1));
+const fc=LP.fc(ix,add(c,mul(N,.4)));fc.two=1;
+const cc=at(c,U,V,N,s*bw*.5,0,.030);
+if(AUD)AUD.carriers.push({c:cc.slice(),U:U.slice(),V:V.slice(),hu:bw*.5,hv:bh});
+const nc=clamp(Math.round(bw/2.4),1,3),nr=clamp(Math.round(bh/2.2),1,6);
+for(let a2=0;a2<nc;a2++)for(let b2=0;b2<nr;b2++){
+const u2=-iw*.5+(iw/nc)*(a2+.5),v2=-ih*.5+(ih/nr)*(b2+.5);
+panel(LP,at(cc,U,V,N,u2,v2,.004),U,V,(iw/nc)*.44,(ih/nr)*.42,(g.hull.panel+a2+b2)%6,r,clamp(bw*.012,.008,.03))}
+if(big)for(let b2=1;b2<nr;b2++){const v2=-ih*.5+(ih/nr)*b2;
+const p1=at(cc,U,V,N,-iw*.5,v2,.028),p2=at(cc,U,V,N,iw*.5,v2,.028);
+LP.eg(LP.pt(p1[0],p1[1],p1[2]),LP.pt(p2[0],p2[1],p2[2]),1,mul(N,-1))}
+if(po.glass){
+if(big){for(const t of[-1,1]){const u2=t*iw*.26,v2=ih*.22;
+rectP(LP,at(cc,U,V,N,u2,v2,.020),U,V,iw*.10,ih*.035);
+emit(LP,at(cc,U,V,N,u2,v2,.028),U,V,iw*.08,ih*.026,'main')}}
+else{const wy=bh*.42;
+rectP(LP,at(cc,U,V,N,0,wy,.020),U,V,bw*.30,bh*.14);
+emit(LP,at(cc,U,V,N,0,wy,.028),U,V,bw*.24,bh*.10,'main')}}
+if(!big)cyl(LP,at(cc,U,V,N,-s*bw*.34,-bh*.30,.026),at(cc,U,V,N,-s*bw*.34,bh*.30,.026),.016,5);
+hazard(LP,at(cc,U,V,N,0,-bh*.86,.024),U,V,bw*.42,clamp(bh*.05,.035,.16),6);
+const nrl=clamp(Math.round(bw/1.2),2,6);
+for(let t=0;t<nrl;t++){const u2=-bw*.5+bw*(t+.5)/nrl;
+cyl(LP,at(cc,U,V,N,u2,bh+.02,.02),at(cc,U,V,N,u2,bh+fw*1.4,.02),clamp(bw*.012,.018,.05),6)}
+rec.leafArea+=parea(prof);rec.simple=rec.simple&&polySimple(prof);rec.hw+=3;
+if(AUD)AUD.anims.push({name:LP.name,hw:3})}
+if(AUD)AUD.ports.push(rec);
+if(big){
+const side=(du+bw+.74<hu)?1:-1,pu=du+side*(bw+.62);
+if(Math.abs(pu)+.12<hu){
+const CP=mkPart('дверь·пост'+gi+'_'+port.d,[N[0]*.6,.3,N[2]*.6],null,gi);
+const base=[cIn[0]+U[0]*pu,1.45,cIn[2]+U[2]*pu],pc=add(base,mul(N,-.03));
+obox(CP,pc,U,V,N,.09,.13,.04,base);
+emit(CP,add(pc,mul(N,-.042)),U,V,.06,.05,'main');
+const sq=loc(add(pc,mul(N,-.044)),U,V);
+for(let a2=0;a2<3;a2++)for(let b2=0;b2<2;b2++)tick(CP,sq((a2-1)*.032,-.075+b2*.026),mul(N,-.01));
+CP.lights.push({p:add(add(pc,mul(V,.12)),mul(N,-.05)),ph:1.7,c:'core',kind:'emerg'});
+regSolid(pc,[.10,.14,.05])}}
+else{const sy=dv+bh+.32;
+if(sy+.12<hv){
+const CP=mkPart('дверь·пост'+gi+'_'+port.d,[N[0]*.6,.3,N[2]*.6],null,gi);
+const pc=add(add(add(cIn,mul(U,du)),mul(V,sy)),mul(N,-.03));
+obox(CP,pc,U,V,N,.058,.090,.030,add(cIn,mul(U,du)));
+emit(CP,add(pc,mul(N,-.032)),U,V,.042,.032,'main');
+const sq=loc(add(pc,mul(N,-.034)),U,V);
+for(let a2=0;a2<3;a2++)for(let b2=0;b2<2;b2++)tick(CP,sq((a2-1)*.024,-.048+b2*.020),mul(N,-.01));
+CP.lights.push({p:add(add(pc,mul(V,.08)),mul(N,-.04)),ph:1.7,c:'core',kind:'emerg'});
+regSolid(pc,[.07,.10,.04])}}
+const LG=mkPart('дверь·огни'+gi+'_'+port.d,[0,.9,.3],null,gi);
+if(big){const nl=clamp(Math.round(bw/1.6),2,8);
+for(let t=0;t<nl;t++){const lc=at(c,U,V,N,-bw+2*bw*(t+.5)/nl,bh+fw*1.9,.02);
+obox(LG,lc,U,V,N,.07,.05,.07,c);
+LG.lights.push({p:add(lc,mul(N,-.05)),ph:t*.7,c:'core',kind:'emerg'})}}
+else for(const s of[-1,1]){const lc=at(c,U,V,N,s*(bw+fw*.5),bh+fw*1.9,.02);
+obox(LG,lc,U,V,N,.032,.026,.032,c);
+LG.lights.push({p:add(lc,mul(N,-.03)),ph:s>0?0:3,c:'core',kind:'emerg'})}
+if(!big&&g.mark.sign){const sy2=dv+bh+.52;
+if(sy2+.06<hv){
+const SP=mkPart('дверь·указатель'+gi+'_'+port.d,[N[0]*.7,.4,N[2]*.7],null,gi);
+const sc=add(add(add(cIn,mul(U,du)),mul(V,sy2)),mul(N,-.014));
+panel(SP,sc,U,V,.15,.05,3,r,.008);
+const q=loc(add(sc,mul(N,-.02)),U,V);
+poly(SP,[q(-.08,0),q(.02,0),q(.02,.026),q(.085,0),q(.02,-.026),q(.02,0)],1,mul(N,-1),false)}}}
 /* ——— ТРАССЫ: по бортам и осевым прогонам, выше линтеля ——— */
 function buildInfra(C){
 const{g,gi,H,det}=C,IN=g.infra,HL=g.hull;
@@ -1104,7 +1348,7 @@ const spine=[];
 for(const[a,b]of axisRuns(C.sh,'z',0))spine.push({axis:'z',a,b});
 if(g.arch!=='straight')for(const[a,b]of axisRuns(C.sh,'x',0))spine.push({axis:'x',a,b});
 for(const sp of spine)for(let v=sp.a;v<=sp.b;v++){
-if((v-sp.a)%2)continue;
+if((v-sp.a)%(isRoom(g.arch)?6:2))continue;
 const c=sp.axis==='z'?cw(0,v):cw(v,0),Lat=sp.axis==='z'?X:Z;
 const q=add(c,mul(Lat,M*.62));
 if(!C.sh.set.has(key(Math.round(q[0]/M),Math.round(q[2]/M))))continue;
@@ -1121,7 +1365,7 @@ BP.lights.push({p:add(c,mul(p.n,-.05)),ph:p.d==='N'?0:2.2,c:'hot',kind:'emerg'})
 function buildMark(C){
 const{g,gi,H,r,det}=C,MK=g.mark;
 if(det<.1)return;
-if(MK.niche){
+if(MK.niche&&!isRoom(g.arch)){
 const innerFree=run=>{for(let v=run.a;v<=run.b;v++){
 const i=run.di?run.fixed:v,j=run.di?v:run.fixed;
 if(C.sh.set.has(key(i,j))&&!C.route.has(key(i,j)))return true}return false};
@@ -1194,7 +1438,7 @@ sea:clamp(Math.round(38+genes.ports.ph*6+(HL.type===1?16:0)+(genes.ports.kind===
 pwr:clamp(Math.round(14+LI.n*9+(IN.pipe?10:0)+(IN.tray?8:0)+(IN.duct?9:0)+(IN.rail?7:0)),4,98),
 wea:clamp(Math.round(S.wear*.8+(S.state==='derelict'?26:S.state==='breach'?18:0)),0,99)};
 CAM.tx=BBOX.c[0];CAM.tz=BBOX.c[2];CAM.ty=clamp(BBOX.c[1],.4,4);
-CAM.tDist=clamp(Math.max(sz[0],sz[1],sz[2])*1.55,3,34);navBuild();glBuild()}
+CAM.tDist=clamp(Math.max(sz[0],sz[1],sz[2])*1.55,3,dMax());navBuild();glBuild()}
 /* ═══ §11 ПРИЁМКА ═══ */
 const TOL=.04;
 function onSurf(p){for(const s of AUD.surf){const d=sub(p,s.o);
@@ -2050,7 +2294,8 @@ wire('aField',fieldToggle);wire('bField',fieldToggle);
 function makeIdentity(seed,archId){
 const A=archById(archId),r=rngFor(seed,'name'),hh=xmur3(seed+archId)();
 const NL='ABCDEFGHJKMNPQRSTUVWXYZ',ND='23456789';
-return{name:NOUNS[r()*NOUNS.length|0]+'-'+NL[hh%NL.length]+ND[(hh>>>12)%ND.length],
+const NN=isRoom(archId)?ROOMNOUNS[archId]:NOUNS;
+return{name:NN[r()*NN.length|0]+'-'+NL[hh%NL.length]+ND[(hh>>>12)%ND.length],
 reg:A.pre+'-'+(100+(hh>>>9)%900)+ABC[(hh>>>15)%ABC.length]}}
 function generate(opts){
 opts=opts||{};
@@ -2111,9 +2356,9 @@ if(st==='alarm'||st==='breach')SND.alarm();else if(st==='dark')SND.hiss();else S
 rebuild();save()}
 function setView(v){audio();if(FP.on)fpExit();if(!BBOX)return;
 const sz=BBOX.size;
-if(v==='iso'){CAM.tYaw=.72;CAM.tPitch=.30;CAM.tDist=clamp(Math.max(sz[0],sz[1],sz[2])*1.55,3,34);CAM.tx=BBOX.c[0];CAM.tz=BBOX.c[2];CAM.ty=BBOX.c[1]}
-else if(v==='front'){CAM.tYaw=0;CAM.tPitch=.02;CAM.tDist=clamp(sz[2]*1.5,3,30);CAM.tx=BBOX.c[0];CAM.tz=BBOX.c[2];CAM.ty=BBOX.c[1]}
-else if(v==='top'){CAM.tYaw=0;CAM.tPitch=1.35;CAM.tDist=clamp(Math.max(sz[0],sz[2])*1.4,3,34);CAM.tx=BBOX.c[0];CAM.tz=BBOX.c[2];CAM.ty=0}
+if(v==='iso'){CAM.tYaw=.72;CAM.tPitch=.30;CAM.tDist=clamp(Math.max(sz[0],sz[1],sz[2])*1.55,3,dMax());CAM.tx=BBOX.c[0];CAM.tz=BBOX.c[2];CAM.ty=BBOX.c[1]}
+else if(v==='front'){CAM.tYaw=0;CAM.tPitch=.02;CAM.tDist=clamp(sz[2]*1.5,3,dMax());CAM.tx=BBOX.c[0];CAM.tz=BBOX.c[2];CAM.ty=BBOX.c[1]}
+else if(v==='top'){CAM.tYaw=0;CAM.tPitch=1.35;CAM.tDist=clamp(Math.max(sz[0],sz[2])*1.4,3,dMax());CAM.tx=BBOX.c[0];CAM.tz=BBOX.c[2];CAM.ty=0}
 else{CAM.tYaw=0;CAM.tPitch=.02;CAM.tDist=.9;CAM.tx=0;CAM.tz=BBOX.mn[2]+M*1.6;CAM.ty=1.55}
 SND.tick()}
 const resetView=()=>setView('iso');
@@ -2133,7 +2378,7 @@ if(FP.on){fpMove(e);return}
 if(!R.ptrs[e.pointerId])return;
 R.ptrs[e.pointerId]=[e.clientX,e.clientY];
 if(R.ptrN===2){const p=ptrList(),d=Math.hypot(p[0][0]-p[1][0],p[0][1]-p[1][1]);
-if(R.pinch>0&&d>0)CAM.tDist=clamp(CAM.tDist*R.pinch/d,.6,40);R.pinch=d}
+if(R.pinch>0&&d>0)CAM.tDist=clamp(CAM.tDist*R.pinch/d,.6,dMax()+20);R.pinch=d}
 else if(CAM.drag){const dx=e.clientX-lastX,dy=e.clientY-lastY;
 if(R.pan){const k=CAM.dist*.0016;
 CAM.tx-=Math.cos(CAM.yaw)*dx*k;CAM.tz+=Math.sin(CAM.yaw)*dx*k;CAM.ty=clamp(CAM.ty+dy*k,-1,8)}
@@ -2147,7 +2392,7 @@ cv.addEventListener('contextmenu',e=>e.preventDefault());
 stage.addEventListener('wheel',e=>{e.preventDefault();audio();
 if(FP.on){S.fpFov=clamp(S.fpFov+(e.deltaY>0?4:-4),70,130);
 $('sFpFov').value=S.fpFov;$('vFpFov').textContent=S.fpFov+'%';rangeFill($('sFpFov'));save();return}
-CAM.tDist=clamp(CAM.tDist*Math.exp(e.deltaY*.0011),.6,40)},{passive:false});
+CAM.tDist=clamp(CAM.tDist*Math.exp(e.deltaY*.0011),.6,dMax()+20)},{passive:false});
 window.addEventListener('keydown',e=>{
 const tg=e.target;if(tg&&tg.closest&&tg.closest('input,select,textarea'))return;
 const c=e.code;
@@ -2305,7 +2550,8 @@ genes:JSON.parse(JSON.stringify(genes))});
 if(hangar.length>28)hangar.length=28;
 saveHangarLS();renderHangar();SND.save();toast('В АНГАРЕ · '+genes.name,'good')}
 function seedHangar(){
-[['FARV7','straight','standard'],['SHTEK2','turn','standard'],['TRAKT9','tee','trunk'],['GAL4','cross','compact']]
+[['FARV7','straight','standard'],['SHTEK2','turn','standard'],['TRAKT9','tee','trunk'],['GAL4','cross','compact'],
+['KAYUTA1','room','standard'],['ZAL2','hall','trunk'],['KLAD3','store','compact'],['TEH4','tech','standard'],['LAB5','lab','standard'],['BOKS6','bay','trunk']]
 .forEach(([sd,ar,ps])=>{if(hangar.some(x=>x.seed===sd))return;
 const keep=S.arch,kp=S.preset;S.arch=ar;S.preset=ps;
 const g=rollGenes(sd,true,PRESET[ps]);S.arch=keep;S.preset=kp;
@@ -3371,138 +3617,5 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 })();
 </script>
 <!-- VERF-LIB:END -->
-<script>
-/* патч: Библиотека в нижнюю панель */
-try{
-/* ВЕРФЬ · библиотека в нижнюю панель */
-(function(){
-if(window.__VFL_BAR2__)return;window.__VFL_BAR2__=1;
-
-var css=document.createElement('style');
-css.textContent=
-'#vfl-fab.vfl-docked{position:static!important;left:auto!important;right:auto!important;top:auto!important;bottom:auto!important;'+
-'transform:none!important;margin:0;flex:0 0 auto;align-self:center;height:37px;border-radius:8px;}'+
-'#vfl-fab.vfl-docked.vfl-off{opacity:1!important;visibility:visible!important;pointer-events:auto!important;transform:none!important;}'+
-'#vfl-fab.vfl-docked button{padding:0 14px;height:100%;font-size:10.5px;letter-spacing:.16em;line-height:1.2;}'+
-'#vfl-fab.vfl-docked .vfl-fq{font-size:13px;padding:0 13px;}'+
-'#vfl-fab.vfl-docked .vfl-fn{font-size:9px;padding:1px 6px;}'+
-'@media(max-width:940px){#vfl-fab.vfl-docked{height:31px}'+
-'#vfl-fab.vfl-docked button{padding:0 10px;font-size:9px;letter-spacing:.1em}'+
-'#vfl-fab.vfl-docked .vfl-fq{font-size:11px;padding:0 10px}}';
-document.head.appendChild(css);
-
-var FAB=null,BAR=null,bound=false;
-
-function dock(){
-  if(!FAB||!FAB.isConnected)FAB=document.getElementById('vfl-fab');
-  if(!BAR||!BAR.isConnected)BAR=document.getElementById('acts');
-  if(!FAB||!BAR)return false;
-  if(FAB.parentNode!==BAR)BAR.insertBefore(FAB,BAR.firstChild);
-  FAB.classList.remove('vfl-left','vfl-park');
-  FAB.classList.add('vfl-docked');
-  FAB.style.top='';FAB.style.bottom='';FAB.style.left='';FAB.style.right='';
-  if(!bound){
-    var ob=FAB.querySelector('button:not(.vfl-fq)');
-    if(ob){
-      var orig=ob.onclick;
-      ob.onclick=function(ev){
-        var d=document.getElementById('vfl-dock');
-        if(d&&!d.classList.contains('vfl-hidden')){
-          var x=d.querySelector('.vfl-hb.vfl-x');
-          if(x){x.click();return;}
-        }
-        if(orig)orig.call(this,ev);
-      };
-      ob.title='Библиотека отсеков · Alt+B';
-      bound=true;
-    }
-  }
-  return true;
-}
-
-var n=0,t=setInterval(function(){
-  n++;
-  if(dock()){clearInterval(t);watch();}
-  else if(n>80){
-    clearInterval(t);
-    var f=document.getElementById('vfl-fab');
-    if(f){f.style.bottom='96px';f.style.top='auto';}
-  }
-},200);
-
-function watch(){
-  var busy=false;
-  new MutationObserver(function(){
-    if(busy||!FAB)return;
-    if(FAB.parentNode===BAR&&FAB.classList.contains('vfl-docked'))return;
-    busy=true;
-    setTimeout(function(){busy=false;dock();},50);
-  }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});
-}
-})();
-}catch(e){console.error("patch",e)}
-</script>
-<script>
-/* патч: Убрать стартовые тосты библиотеки */
-try{
-/* ВЕРФЬ · убрать стартовые тосты библиотеки */
-(function(){
-if(window.__VFL_NOSTART__)return;window.__VFL_NOSTART__=1;
-var RE=/Библиотека\s+(восстановлена|свёрнута)/i;
-var box=null,obs=null;
-function sweep(){
-  if(!box)return;
-  var k=box.children;
-  for(var i=k.length-1;i>=0;i--){
-    if(RE.test(k[i].textContent||''))k[i].remove();
-  }
-}
-function attach(){
-  var b=document.querySelector('.vfl-toasts');
-  if(!b||b===box)return false;
-  box=b;
-  if(obs)try{obs.disconnect()}catch(e){}
-  obs=new MutationObserver(sweep);
-  obs.observe(box,{childList:true});
-  sweep();
-  return true;
-}
-var n=0,t=setInterval(function(){
-  if(attach()||++n>120)clearInterval(t);
-},120);
-setInterval(function(){
-  if(!box||!box.isConnected){box=null;attach();}
-},1200);
-})();
-}catch(e){console.error("patch",e)}
-</script>
-<script>
-/* патч: Alt+B не будит горячие клавиши генератора */
-try{
-/* ВЕРФЬ · Alt+B только библиотека */
-(function(){
-if(window.__VFL_ALTB__)return;window.__VFL_ALTB__=1;
-function toggle(){
-  var d=document.getElementById('vfl-dock');
-  if(!d)return;
-  if(d.classList.contains('vfl-hidden')){
-    var fo=document.querySelector('#vfl-fab button:not(.vfl-fq)');
-    if(fo){fo.click();return;}
-  }
-  var x=d.querySelector('.vfl-hb.vfl-x');
-  if(x)x.click();
-}
-window.addEventListener('keydown',function(e){
-  if(!e.altKey)return;
-  if(e.code!=='KeyB'&&e.key!=='b'&&e.key!=='B')return;
-  var t=e.target;
-  if(t&&t.closest&&t.closest('input,select,textarea'))return;
-  e.preventDefault();e.stopPropagation();
-  if(e.stopImmediatePropagation)e.stopImmediatePropagation();
-  toggle();
-},true);
-})();
-}catch(e){console.error("patch",e)}
-</script>
 </body>
 </html>

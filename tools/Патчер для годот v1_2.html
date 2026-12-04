@@ -167,6 +167,14 @@ border-left:1px solid var(--line2);box-shadow:-30px 0 70px rgba(0,0,0,.6);displa
 .toast.bad{border-color:rgba(255,77,94,.5)}.toast.good{border-color:rgba(87,242,160,.5)}
 @keyframes tin{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
 .toast button{padding:5px 11px;border-radius:7px;border:1px solid var(--line2);background:none;color:var(--ion);font-family:var(--mono);font-size:9.5px;cursor:pointer}
+#fpAutoRow{display:flex;align-items:center;gap:7px;margin-bottom:7px}
+#fpAutoRow .fchk{display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:9px;letter-spacing:.1em;color:var(--dim);cursor:pointer;flex:1;min-width:0}
+#fpAutoRow .fchk input{width:14px;height:14px;accent-color:var(--ion);cursor:pointer;flex:none}
+#fpAutoRow .fchk:hover{color:var(--tx)}
+#fpAutoRow .btn{padding:4px 8px;font-size:8.5px;flex:none}
+#fpInfo{font-family:var(--mono);font-size:8.5px;color:var(--dim2);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#fpInfo.on{color:var(--seal)}
+@media(max-width:1240px){#pathrow{display:block}#rail{flex-wrap:wrap}#pathrow{width:100%;border-top:1px solid rgba(64,214,255,.12)}}
 #paneswitch{display:none}
 @media(max-width:1240px){
 #main{grid-template-columns:minmax(0,1fr) 350px;grid-template-rows:auto minmax(0,1fr)}
@@ -210,6 +218,9 @@ border-left:1px solid var(--line2);box-shadow:-30px 0 70px rgba(0,0,0,.6);displa
 <div class="phead"><h2>файлы</h2><span class="cnt" id="fcount">0</span></div>
 <div class="row"><input type="search" id="fSearch" placeholder="поиск файла…" autocomplete="off"><button class="btn pri tiny" id="bNewFile" type="button">+</button></div>
 <div id="filelist"></div>
+<div id="fpAutoRow"><label class="fchk"><input type="checkbox" id="fpAuto"><span>АВТОПУТЬ</span></label><button class="btn tiny" id="fpPick" type="button" title="Указать корень проекта — папку с project.godot">ПАПКА</button></div>
+<div id="fpInfo">папка не указана</div>
+<input type="file" id="folderInput" webkitdirectory directory multiple hidden>
 <div id="pathrow"><label>путь для payload</label><input type="text" id="fPath" placeholder="res://verf/room.gd" spellcheck="false"></div>
 </section>
 <div id="paneswitch"><button class="btn pri" data-pane="code" type="button">КОД</button><button class="btn" data-pane="ops" type="button">ПРАВКИ</button></div>
@@ -524,7 +535,7 @@ a=Math.max(1,Math.min(a,L.length));b=Math.max(a,Math.min(b,L.length));if(b-a>150
 $('mapX').value='ВЕРФЬ · ВЫРЕЗКА '+f.path+' · строки '+a+'–'+b+' · текст без изменений'+NL+'---8<---'+NL+L.slice(a-1,b).join(NL)+NL+'---8<---'}
 
 /* ---------- рендер ---------- */
-function renderFiles(){const q=S.ui.fq.toLowerCase();
+function renderFiles(){fpUI();const q=S.ui.fq.toLowerCase();
 const a=S.files.filter(f=>!q||f.path.toLowerCase().includes(q));
 $('fcount').textContent=S.files.length;
 $('filelist').innerHTML=a.length?a.map(f=>{
@@ -536,7 +547,7 @@ return '<div class="fcard'+(f.id===S.active?' on':'')+'" data-f="'+f.id+'">'+
 '<span>'+liveOps(f)+' прав.</span>'+(ch?'<span class="dot-ch" title="изменён"></span>':'')+'</div>'+
 '<div class="fa"><button class="btn tiny" data-fa="path">ПУТЬ</button><button class="btn tiny" data-fa="dl">ФАЙЛ</button><button class="btn tiny cut" data-fa="del">✕</button></div></div>'}).join('')
 :'<div class="empty">Файлов нет.<br><b>ФАЙЛЫ</b> или <b>+</b></div>';
-const f=F();$('fPath').value=f?f.path:''}
+const f=F();$('fPath').value=f?f.path:'';fpUI()}
 function renderCode(){const f=F(),box=$('code');
 if(!f){box.innerHTML='';$('drop').hidden=false;$('filepill').textContent='—';$('cmeta').textContent='';return}
 $('drop').hidden=!!f.text;$('filepill').textContent=f.path.split('/').pop();
@@ -618,10 +629,72 @@ $('jrnbody').hidden=t!=='jrn';$('chkbody').hidden=t!=='chk';
 if(t==='code')renderCode();else if(t==='jrn')renderJrn();else renderChk()}
 
 /* ---------- загрузка ---------- */
-function addText(path,text){const t=String(text).replace(/\r\n?/g,NL);
+function addText(path,text){path=autoPath(path,text==null?null:String(text).length)||path;const t=String(text).replace(/\r\n?/g,NL);
 const ex=S.files.find(f=>f.path===normPath(path));
 if(ex){ex.orig=t;ex.text=t;ex.ops=[];ex.undo=[];S.active=ex.id;refresh();toast('Файл перезагружен: '+ex.path,'good');return}
 newFile(path,t);refresh();toast('В доке: '+normPath(path),'good')}
+/* ---------- автопуть по папке проекта ---------- */
+const FOLDER={name:'',files:0,hasRoot:false,map:new Map()};
+let FPATH=false;
+try{FPATH=localStorage.getItem('verf_gd_autopath')==='1'}catch(e){}
+const FPSKIP=/^(\.godot|\.git|\.import|node_modules|__pycache__|\.vscode|\.idea|addons)$/i;
+const FPEXT=/\.(gd|gdshader|shader|glsl|tres|tscn|cfg|godot|cs|json|txt|md|uid)$/i;
+function fpSave(){try{localStorage.setItem('verf_gd_autopath',FPATH?'1':'0')}catch(e){}}
+function fpUI(){const c=$('fpAuto'),i=$('fpInfo'),b=$('fpPick');if(!c)return;
+c.checked=FPATH;
+if(!FOLDER.files){i.textContent=FPATH?'укажи папку проекта → ПАПКА':'папка не указана';i.className='';b.classList.remove('seal')}
+else{i.textContent=FOLDER.name+' · '+FOLDER.files+' файл.'+(FOLDER.hasRoot?'':' · префикс '+FOLDER.name+'/');i.className='on';b.classList.add('seal')}}
+function indexEntries(root,list){
+let cut=0,prefix='';
+const gi=list.findIndex(f=>f.path==='project.godot');
+if(gi>=0)cut=0;
+else{const g2=list.find(f=>/(^|\/)project\.godot$/.test(f.path));
+if(g2){const seg=g2.path.split('/');cut=seg.length-1;root=seg[0]}else prefix=root+'/';}
+const map=new Map();let n=0;
+for(const f of list){
+const seg=f.path.split('/');
+if(seg.some(s=>FPSKIP.test(s)))continue;
+const rel=prefix+seg.slice(cut).join('/');
+if(!rel||!FPEXT.test(rel))continue;
+const k=seg[seg.length-1].toLowerCase();
+let a=map.get(k);if(!a){a=[];map.set(k,a)}
+a.push({path:rel,size:f.size});n++}
+FOLDER.name=root;FOLDER.files=n;FOLDER.hasRoot=gi>=0||cut>0;FOLDER.map=map;fpUI();
+toast('Папка: '+root+' · '+n+' файлов'+(FOLDER.hasRoot?'':' · project.godot не найден'),FOLDER.hasRoot?'good':'bad')}
+function indexFiles(fs){
+const list=[];let root='';
+for(const f of fs){const rp=f.webkitRelativePath||'';
+if(rp&&!root)root=rp.split('/')[0];
+list.push({path:rp?rp.split('/').slice(1).join('/'):f.name,size:f.size})}
+indexEntries(root||'папка',list)}
+async function indexHandle(dir){
+const list=[];
+async function walk(h,pre){for await(const e of h.values()){
+if(e.kind==='directory'){if(!FPSKIP.test(e.name))await walk(e,pre+e.name+'/')}
+else list.push({path:pre+e.name,size:(await e.getFile()).size})}}
+await walk(dir,'');indexEntries(dir.name,list)}
+function autoPath(name,size){
+if(!FPATH||!FOLDER.map.size)return null;
+const base=String(name).split(/[\\/]/).pop();
+let hits=FOLDER.map.get(base.toLowerCase());
+if(!hits||!hits.length)return null;
+if(size!=null){const ex=hits.filter(h=>h.size===size);if(ex.length)hits=ex}
+if(hits.length===1)return 'res://'+hits[0].path;
+const srt=hits.slice().sort((a,b)=>a.path.split('/').length-b.path.split('/').length);
+const f=F();
+toast('«'+base+'» встречается '+hits.length+' раз — взял '+srt[0].path,'bad',{label:'ВЫБРАТЬ',fn:()=>{
+const ans=prompt('Несколько совпадений. Впиши нужный путь:\n'+srt.map((h,i)=>(i+1)+') '+h.path).join('\n'),'res://'+srt[0].path);
+if(ans&&f){f.path=normPath(ans);refresh()}}});
+return 'res://'+srt[0].path}
+async function pickFolder(){
+if(window.showDirectoryPicker&&location.protocol!=='file:'){
+try{const h=await window.showDirectoryPicker({mode:'read'});await indexHandle(h);return}
+catch(e){if(e&&e.name==='AbortError')return}}
+$('folderInput').click()}
+$('folderInput').addEventListener('change',e=>{const fs=[...e.target.files];if(fs.length)indexFiles(fs);e.target.value=''});
+$('fpPick').onclick=pickFolder;
+$('fpAuto').addEventListener('change',e=>{FPATH=e.target.checked;fpSave();fpUI();
+if(FPATH&&!FOLDER.files)toast('Автопуть включён — укажи папку проекта кнопкой ПАПКА','bad')});
 $('fileInput').addEventListener('change',e=>{const fs=[...e.target.files];if(!fs.length)return;
 let left=fs.length;fs.forEach(f=>{const r=new FileReader();
 r.onload=()=>{addText(f.name,r.result);if(--left===0)toast(fs.length+' файл(ов) загружено','good')};
@@ -630,7 +703,17 @@ $('bLoad').onclick=()=>$('fileInput').click();
 $('dropPick').onclick=()=>$('fileInput').click();
 ['dragenter','dragover'].forEach(ev=>$('codebody').addEventListener(ev,e=>{e.preventDefault();$('drop').hidden=false}));
 $('codebody').addEventListener('dragleave',e=>{const f=F();if(e.target===$('codebody')&&f&&f.text)$('drop').hidden=true});
-$('codebody').addEventListener('drop',e=>{e.preventDefault();const fs=[...(e.dataTransfer.files||[])];
+$('codebody').addEventListener('drop',e=>{e.preventDefault();
+const ents=[];try{for(const it of[...(e.dataTransfer.items||[])]){if(it.kind!=='file')continue;
+const en=it.webkitGetAsEntry&&it.webkitGetAsEntry();if(en&&en.isDirectory)ents.push(en)}}catch(_){}
+if(ents.length){(async()=>{const list=[];
+const walk=(en,pre)=>new Promise(res=>{if(en.isFile){en.file(f=>{list.push({path:pre+en.name,size:f.size});res()},()=>res());return}
+const rd=en.createReader(),next=()=>rd.readEntries(async batch=>{
+if(!batch.length){res();return}
+for(const c of batch)await walk(c,pre+en.name+'/');next()},()=>res());next()});
+for(const en of ents)await walk(en,'');
+if(list.length)indexEntries(ents[0].name,list)})();return}
+const fs=[...(e.dataTransfer.files||[])];
 if(fs.length)fs.forEach(f=>{const r=new FileReader();r.onload=()=>addText(f.name,r.result);r.readAsText(f)});
 else{const f=F();if(f&&f.text)$('drop').hidden=true}});
 window.addEventListener('dragover',e=>e.preventDefault());
@@ -642,7 +725,9 @@ if(!t.trim()){toast('Пусто — вставь содержимое','bad');re
 addText(p,t);$('pasteModal').hidden=true;$('pasteArea').value='';$('pastePath').value=''};
 $('bNewFile').onclick=()=>{const p=prompt('Путь нового файла:','res://verf/new.gd');if(!p)return;newFile(p,'');refresh()};
 $('fSearch').addEventListener('input',e=>{S.ui.fq=e.target.value;renderFiles()});
-$('fPath').addEventListener('change',e=>{const f=F();if(!f)return;f.path=normPath(e.target.value);refresh()});
+$('fPath').addEventListener('change',e=>{const f=F();if(!f)return;f.path=normPath(e.target.value);
+if(FPATH&&f.path!==autoPath(f.path.split('/').pop(),f.text.length)){FPATH=false;fpSave();fpUI();toast('Автопуть выключен — путь задан вручную')}
+refresh()});
 $('filelist').addEventListener('click',e=>{
 const card=e.target.closest('.fcard');if(!card)return;const id=card.dataset.f;
 const f=S.files.find(x=>x.id===id);if(!f)return;
@@ -821,15 +906,10 @@ if(e.key==='Enter'&&document.activeElement===$('cSearch')){e.preventDefault();$(
 /* ---------- старт ---------- */
 const DEMO_GD=['extends Node3D','','const CELL: float = 0.6','const CACHE_FILE: String = "user://verf_room_cache.res"','','var placed: Array = []','var _uid: int = 0','','func _ready() -> void:','\tname = "Editor"','\tprint("док готов")','','func _spawn(sd: String) -> Dictionary:','\tvar inst := Node3D.new()','\tadd_child(inst)','\t_uid += 1','\tinst.name = "Room_" + sd + "_" + str(_uid)','\tvar rec := {"uid": _uid, "seed": sd, "node": inst}','\tplaced.append(rec)','\treturn rec','','func _drop(p: Dictionary) -> void:','\tvar i := placed.find(p)','\tif i >= 0:','\t\tplaced.remove_at(i)','\tvar n: Node = p["node"]','\tif is_instance_valid(n):','\t\tn.queue_free()',''].join(NL);
 const DEMO_SH=['// verf hull v7','shader_type spatial;','render_mode unshaded, cull_disabled, world_vertex_coords;','','uniform vec3 core_col = vec3(1.0, 0.188, 0.275);','uniform float shell = 0.8;','','varying vec3 v_pw;','','void vertex() {','\tv_pw = VERTEX;','}','','void fragment() {','\tALBEDO = core_col * shell;','}',''].join(NL);
-if(!restore()){
-const a=newFile('res://verf/demo.gd',DEMO_GD);
-newFile('res://verf/demo.gdshader',DEMO_SH);
-S.active=a.id;
-const r=applyOp(a.text,{type:'replace',find:'const CELL: float = 0.6',repl:'const CELL: float = 0.6\nconst PICK_R: float = 0.45',flags:{all:false,regex:false,case:true}});
-a.text=r.text;
-a.ops.push({id:uid(),name:'Порог выбора клетки',type:'replace',status:'ok',line:r.line,count:1,before:r.before,after:r.after,ts:Date.now()});
-}
+restore();
 S.files.forEach(f=>{f.undo=f.undo||[];f.ops=f.ops||[]});
+fpUI();
+if(FPATH)setTimeout(()=>toast(FOLDER.files?'Автопуть включён':'Автопуть включён — укажи папку проекта кнопкой ПАПКА',FOLDER.files?'good':'bad'),1400);
 refresh();
 setTimeout(()=>toast('Правки применяются прямо в файл. PAYLOAD отдаёт готовый payload.txt под install.gd'),900);
 </script>
