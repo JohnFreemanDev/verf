@@ -378,6 +378,7 @@ select{flex:1;min-width:0;padding:7px 9px;background:rgba(8,10,16,.85);border:1p
 <div class="rowline"><label for="sStars">ЗВЁЗДЫ</label><input type="range" id="sStars" min="0" max="100" step="1" value="40"><b class="val" id="vStars">40%</b></div>
 <div class="switchrow"><label for="tGrid">СЕТКА ПОЛА</label><span class="sw"><input type="checkbox" id="tGrid" checked><span class="knob"></span></span></div>
 <div class="switchrow"><label for="tRoute">ПОКАЗАТЬ ПРОХОД</label><span class="sw"><input type="checkbox" id="tRoute"><span class="knob"></span></span></div>
+<div class="switchrow"><label for="tSkin">АДРЕСУЕМАЯ ПАЛУБА</label><span class="sw"><input type="checkbox" id="tSkin" checked><span class="knob"></span></span></div>
 <div class="switchrow"><label for="tSpin">ВРАЩЕНИЕ</label><span class="sw"><input type="checkbox" id="tSpin"><span class="knob"></span></span></div>
 <div class="switchrow"><label for="tCrt">ЭЛТ-СЛОЙ</label><span class="sw"><input type="checkbox" id="tCrt" checked><span class="knob"></span></span></div>
 <div class="rowline"><label for="selQ">КАЧЕСТВО</label><select id="selQ"><option value="low">НИЗКОЕ</option><option value="mid" selected>СРЕДНЕЕ</option><option value="high">ВЫСОКОЕ</option></select></div>
@@ -472,7 +473,7 @@ blue:{name:'ЧЕРТЁЖ',core:'#d7e9ff',hot:'#ffffff',glow:'#6fa8ff',bg:'#04081
 const QUAL={low:{dpr:1,passes:1,faces:false},mid:{dpr:1.5,passes:2,faces:true},high:{dpr:2,passes:3,faces:true}};
 const DEF={pal:'carmin',width:1.25,glow:68,cue:52,inner:52,shell:80,glass:45,mesh:80,nodes:false,sides:true,
 mode:'shell',stars:40,grid:true,route:false,spin:false,crt:true,quality:'mid',sound:true,opaque:true,cut:false,
-arch:'auto',preset:'standard',doorCount:'auto',doorLayout:'auto',detail:60,wear:20,power:true,auto:false,mspd:100,explode:0,chain:false,state:'norm',
+arch:'auto',preset:'standard',doorCount:'auto',doorLayout:'auto',skin:true,detail:60,wear:20,power:true,auto:false,mspd:100,explode:0,chain:false,state:'norm',
 fpEye:162,fpSpeed:100,fpFov:100,fpSens:100,fpBob:true,fpClip:true,fpMap:true,fpStep:true,
 fieldOn:true,fieldPow:70,fieldWave:100,fieldRim:60};
 const S=Object.assign({},DEF);
@@ -555,6 +556,7 @@ for(const o of cs.options){const k=o.value;
 o.disabled=(k!=='auto'&&l!=='auto'&&DLAY[l]&&DLAY[l].m.every(m=>bitCount(m)!==+k))}}
 /* ═══ §4 СОСТОЯНИЕ ═══ */
 let genes=null,PARTS=[],GROUPS=[{rot:0,off:[0,0,0]}],STATS=null,BBOX=null,AUD=null,REPORT=null,PORTS=[];
+let SKIN=[];
 const G={t:0,mech:0,mechT:0,rot:0,fps:60,fld:1};
 const CAM={yaw:.72,pitch:.30,dist:8,tYaw:.72,tPitch:.30,tDist:8,fx:0,fy:1.2,fz:0,tx:0,ty:1.2,tz:0,drag:false};
 const R={W:0,H:0,DPR:1,bg:null,lastT:0,dead:false,drawn:0,ptrs:{},ptrN:0,pinch:0,lastTap:0,pan:false};
@@ -839,7 +841,7 @@ const regRun=(name,anchors,mount)=>{if(AUD)AUD.runs.push({name,anchors:anchors.m
 const regSolid=(c,h)=>{if(AUD)AUD.solids.push({c:c.slice(),h:h.slice()})};
 /* ═══ §9 СБОРКА ═══ */
 function buildUnit(){
-audInit();PARTS=[];GROUPS=[{rot:0,off:[0,0,0]}];PORTS=[];NAVSEG=[];
+audInit();PARTS=[];GROUPS=[{rot:0,off:[0,0,0]}];PORTS=[];NAVSEG=[];SKIN=[];
 if(S.chain&&genes&&genes.doors&&bitCount(genes.doors.mask)<2){S.chain=false;$('aChain').classList.remove('pri');toast('ЦЕПЬ ВЫКЛ · у отсека одна дверь','warn')}
 buildSegment(genes,0);
 if(S.chain&&!isRoom(genes.arch)){
@@ -1120,7 +1122,7 @@ regSurf([0,0,0],Z,X,99,99);
 for(let i0=-hw;i0<=hw;i0+=T)for(let j0=-hl;j0<=hl;j0+=T){
 const i1=Math.min(hw,i0+T-1),j1=Math.min(hl,j0+T-1);
 const cx=(i0+i1)*.5*M,cz=(j0+j1)*.5*M,hx=(i1-i0+1)*M*.5,hz=(j1-j0+1)*M*.5;
-const P=mkPart('настил'+gi+'_'+i0+'_'+j0,[cx*.02,.4,cz*.02],null,gi);
+const P=mkPart('настил'+gi+'_'+i0+'_'+j0,[cx*.02,.4,cz*.02],null,gi);P.deck=S.skin?1:0;
 obox(P,[cx,-dep-.02,cz],X,Y,Z,hx,.02,hz);
 obox(P,[cx,-.02,cz],X,Y,Z,hx,.02,hz);
 if(AUD)AUD.carriers.push({c:[cx,0,cz],U:Z,V:X,hu:hz,hv:hx});
@@ -1140,14 +1142,15 @@ for(const run of C.runs){const fr=runFrame(run,H);
 obox(SK,[fr.c[0]+fr.N[0]*hd*.5,-dep*.5-.02,fr.c[2]+fr.N[2]*hd*.5],fr.U,Y,fr.N,fr.hu+hd,dep*.5+.04,hd*.5,[fr.c[0],-dep*.5,fr.c[2]])}
 if(g.light.guide){const GP=mkPart('полоса·пол'+gi,[0,-.3,0],null,gi);
 for(let j=-hl;j<=hl;j+=2)emit(GP,[-M*.5,.006,j*M],Z,X,M*.055,M*.42,'guide');
-for(let i=-hw;i<=hw;i+=2)emit(GP,[i*M,.006,-M*.5],X,Z,M*.055,M*.42,'guide')}}
+for(let i=-hw;i<=hw;i+=2)emit(GP,[i*M,.006,-M*.5],X,Z,M*.055,M*.42,'guide')}
+deckSkin(C,0,false)}
 function roomCeil(C){
 const{g,gi,H,r}=C,HL=g.hull,T=roomTile(C),hw=C.hw,hl=C.hl,hd=(HL.type===1?HL.gap+.05:.05);
 regSurf([0,H,0],X,Z,99,99);
 for(let i0=-hw;i0<=hw;i0+=T)for(let j0=-hl;j0<=hl;j0+=T){
 const i1=Math.min(hw,i0+T-1),j1=Math.min(hl,j0+T-1);
 const cx=(i0+i1)*.5*M,cz=(j0+j1)*.5*M,hx=(i1-i0+1)*M*.5,hz=(j1-j0+1)*M*.5;
-const P=mkPart('свод'+gi+'_'+i0+'_'+j0,[cx*.02,1.4,cz*.02],null,gi);
+const P=mkPart('свод'+gi+'_'+i0+'_'+j0,[cx*.02,1.4,cz*.02],null,gi);P.deck=S.skin?1:0;
 obox(P,[cx,H-.02,cz],X,Y,Z,hx,.02,hz);
 if(j0%2===0)obox(P,[cx,H-.055,cz],X,Y,Z,hx,.022,.032);
 if(AUD)AUD.carriers.push({c:[cx,H,cz],U:X,V:Z,hu:hx,hv:hz});
@@ -1158,7 +1161,8 @@ for(const run of C.runs){const fr=runFrame(run,H);
 obox(SK,[fr.c[0]+fr.N[0]*hd*.5,H+.02,fr.c[2]+fr.N[2]*hd*.5],fr.U,Y,fr.N,fr.hu+hd,.05,hd*.5,[fr.c[0],H+.02,fr.c[2]]);
 if(HL.cove){const c=[fr.c[0]-fr.N[0]*.07,H-.14,fr.c[2]-fr.N[2]*.07];
 obox(SK,c,fr.U,Y,fr.N,fr.hu,.055,.07,c)}}
-roomTrusses(C)}
+roomTrusses(C)
+deckSkin(C,H,true)}
 function roomTrusses(C){
 const{gi,H}=C,x=(C.hw+.5)*M;
 if(x*2<11)return;
@@ -1180,6 +1184,18 @@ const n=Math.max(1,Math.round(span/3.6)),w=span/n;
 for(let k=0;k<n;k++){const m=a+w*(k+.5);
 rectP(P,qi(-m,0),Ui,V,w*.46,hv*.92,false);
 if(det>.25)detail(P,qi(-m,0,.002),Ui,V,w*.44,hv*.88,(HL.panel+k+run.fixed+9)%6,r)}}
+function deckSkin(C,y,up){
+if(!S.skin)return;
+const{gi}=C,hw=C.hw,hl=C.hl;
+const x0=(-hw-.5)*M,x1=(hw+.5)*M,z0=(-hl-.5)*M,z1=(hl+.5)*M;
+const nn=up?mul(Y,-1):Y,yc=up?y-.004:y+.004;
+const GP=mkPart('сетка·ячейки'+gi+(up?'C':'F'),[0,up?1.45:-.45,0],null,gi);
+for(let i=-hw;i<=hw+1;i++){const x=(i-.5)*M;GP.eg(GP.pt(x,yc,z0),GP.pt(x,yc,z1),1,nn)}
+for(let j=-hl;j<=hl+1;j++){const z=(j-.5)*M;GP.eg(GP.pt(x0,yc,z),GP.pt(x1,yc,z),1,nn)}
+const BP=mkPart('балки·палуба'+gi+(up?'C':'F'),[0,up?1.35:-.55,0],null,gi);
+for(let j=-hl;j<=hl+1;j+=3){const z=(j-.5)*M;obox(BP,[0,yc,z],X,Y,Z,(x1-x0)*.5,.014,.03)}
+for(let i=-hw;i<=hw+1;i+=3){const x=(i-.5)*M;obox(BP,[x,yc,0],X,Y,Z,.03,.014,(z1-z0)*.5)}
+SKIN.push({g:gi,s:up?'C':'F',y:y,n:nn,i0:-hw,i1:hw,j0:-hl,j1:hl,half:M*.5-.034,th:.02})}
 function roomDeck(C){
 const{g,gi}=C,kind=g.arch,hw=C.hw,hl=C.hl,W=(hw*2+1)*M,L=(hl*2+1)*M;
 const MP=mkPart('разметка·палуба'+gi,[0,-.4,.5],null,gi);
@@ -1943,7 +1959,7 @@ GLR.pal=new Float32Array(GLR.meta.length*16);
 gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,GLR.palTex);
 gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,4,GLR.meta.length,0,gl.RGBA,gl.FLOAT,GLR.pal)}
 function ensureGL(){if(!PARTS.length||!BBOX)return false;
-const sig=PARTS.length+'|'+(STATS?STATS.edges:0)+'|'+S.sides+'|'+S.mesh+'|'+S.state+'|'+S.chain+'|'+S.detail+'|'+S.wear+'|'+(genes?genes.seed:'')+'|'+S.cut+'|'+FP.on;
+const sig=PARTS.length+'|'+(STATS?STATS.edges:0)+'|'+S.sides+'|'+S.mesh+'|'+S.state+'|'+S.chain+'|'+S.detail+'|'+S.wear+'|'+(genes?genes.seed:'')+'|'+S.cut+'|'+S.skin+'|'+FP.on;
 if(sig!==GLR.sig){GLR.sig=sig;buildGL()}
 return true}
 function glPal(){const gl=GLR.gl,pal=GLR.pal;let o=0;
@@ -2491,7 +2507,7 @@ const RANGES=[['sDetail','detail','vDetail',v=>v+'%',true],['sWear','wear','vWea
 ['sFpFov','fpFov','vFpFov',v=>v+'%'],['sFpSens','fpSens','vFpSens',v=>(v/100).toFixed(2)],
 ['sFieldPow','fieldPow','vFieldPow',v=>v+'%'],['sFieldWave','fieldWave','vFieldWave',v=>(v/100).toFixed(2)],
 ['sFieldRim','fieldRim','vFieldRim',v=>v+'%']];
-const TOGGLES=[['tNodes','nodes'],['tOpaque','opaque'],['tSides','sides'],['tCut','cut'],['tGrid','grid'],['tRoute','route'],
+const TOGGLES=[['tNodes','nodes'],['tOpaque','opaque'],['tSides','sides'],['tCut','cut'],['tGrid','grid'],['tRoute','route'],['tSkin','skin'],
 ['tCrt','crt'],['tSpin','spin'],['tPower','power'],['tAuto','auto'],
 ['tFpBob','fpBob'],['tFpClip','fpClip'],['tFpMap','fpMap'],['tFpStep','fpStep'],['tField','fieldOn']];
 function rangeFill(el){const p=(parseFloat(el.value)-parseFloat(el.min))/(parseFloat(el.max)-parseFloat(el.min))*100;
@@ -2502,7 +2518,7 @@ if(live)rebuild();save()});
 el.addEventListener('change',()=>{audio();SND.tick()})});
 TOGGLES.forEach(([id,k2])=>{$(id).addEventListener('change',()=>{audio();S[k2]=$(id).checked;
 if(k2==='crt')stage.classList.toggle('nocrt',!S.crt);
-if(k2==='sides')rebuild();
+if(k2==='sides'||k2==='skin')rebuild();
 if(k2==='fpMap'||k2==='fpBob'||k2==='fpClip')syncFp();
 if(k2==='fieldOn')syncField();
 if(k2==='power')SND.servo();
@@ -2779,7 +2795,7 @@ const KEY='verf-block3';let saveT=0,warned=false;
 function save(){clearTimeout(saveT);
 saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify({S:{pal:S.pal,width:S.width,glow:S.glow,
 cue:S.cue,inner:S.inner,shell:S.shell,glass:S.glass,mesh:S.mesh,nodes:S.nodes,sides:S.sides,opaque:S.opaque,mode:S.mode,
-stars:S.stars,grid:S.grid,route:S.route,spin:S.spin,crt:S.crt,quality:S.quality,sound:S.sound,cut:S.cut,
+stars:S.stars,grid:S.grid,route:S.route,skin:S.skin,spin:S.spin,crt:S.crt,quality:S.quality,sound:S.sound,cut:S.cut,
 arch:S.arch,preset:S.preset,doorCount:S.doorCount,doorLayout:S.doorLayout,detail:S.detail,wear:S.wear,power:S.power,auto:S.auto,mspd:S.mspd,
 explode:S.explode,chain:S.chain,state:S.state,
 fpEye:S.fpEye,fpSpeed:S.fpSpeed,fpFov:S.fpFov,fpSens:S.fpSens,fpBob:S.fpBob,fpClip:S.fpClip,fpMap:S.fpMap,fpStep:S.fpStep,
@@ -2795,7 +2811,7 @@ if(s.preset&&PRESET[s.preset])S.preset=s.preset;
 if(s.state&&STATE_NAME[s.state])S.state=s.state;
 ['width','glow','cue','inner','shell','glass','mesh','stars','detail','wear','mspd','explode','fpEye','fpSpeed','fpFov','fpSens','fieldPow','fieldWave','fieldRim','doorCount','doorLayout'].forEach(k=>{
 if(typeof s[k]==='number'&&isFinite(s[k]))S[k]=s[k]});
-['nodes','grid','route','spin','crt','sound','power','auto','chain','sides','opaque','cut','fieldOn','fpBob','fpClip','fpMap','fpStep'].forEach(k=>{
+['nodes','grid','route','skin','spin','crt','sound','power','auto','chain','sides','opaque','cut','fieldOn','fpBob','fpClip','fpMap','fpStep'].forEach(k=>{
 if(typeof s[k]==='boolean')S[k]=s[k]});
 S.detail=clamp(Math.round(S.detail),0,100);S.wear=clamp(Math.round(S.wear),0,100);
 S.mspd=clamp(Math.round(S.mspd),20,250);S.explode=clamp(Math.round(S.explode),0,100);
@@ -2839,7 +2855,7 @@ const sv=S.explode,mm=G.mech,rr=G.rot;
 if(BR.assembled){S.explode=0;G.mech=0;G.rot=0}
 const out=[];
 for(const P of PARTS){const T=xform(P);
-out.push({name:P.name,g:P.g||0,V:P.V.map(v=>T.p(v)),E:P.E,EN:brEdgeNormals(P).map(n=>n?T.n(n):null),
+out.push({name:P.name,g:P.g||0,deck:P.deck?1:0,V:P.V.map(v=>T.p(v)),E:P.E,EN:brEdgeNormals(P).map(n=>n?T.n(n):null),
 F:P.F.map(f=>({v:f.v,n:T.n(f.n),em:!!f.em,glass:!!f.glass,gate:!!f.gate})),
 lights:P.lights.map(l=>({p:T.p(l.p),c:l.c,kind:l.kind||'main'}))})}
 S.explode=sv;G.mech=mm;G.rot=rr;
@@ -3133,7 +3149,9 @@ groups:GROUPS.map(g=>({rot:g.rot,off:g.off})),
 nav:NAVSEG.map(s=>({cells:s.cells.map(k=>k.split(',').map(Number)),
 ports:s.ports.map(p=>({d:p.d,center:p.center.map(brF4),n:p.n.map(brF4),
 U:p.fr.U.map(brF4),V:p.fr.V.map(brF4),bw:brF4(p.bw),bh:brF4(p.bh),kind:p.kind}))})),
-parts:d.parts.map(P=>({name:P.name,g:P.g,V:P.V.map(v=>v.map(brF4)),
+skin:S.skin?{module:M,surfaces:SKIN.map(s=>({g:s.g,s:s.s,y:brF4(s.y),n:s.n,i0:s.i0,i1:s.i1,j0:s.j0,j1:s.j1,half:brF4(s.half),th:brF4(s.th)}))}:null,
+solids:AUD?AUD.solids.map(s=>({c:s.c.map(brF4),h:s.h.map(brF4)})):[],
+parts:d.parts.map(P=>({name:P.name,g:P.g,deck:P.deck?1:0,V:P.V.map(v=>v.map(brF4)),
 E:P.E.map((e,i)=>[e[0],e[1],e[2],P.EN&&P.EN[i]?P.EN[i].map(brF4):null]),
 F:P.F.map(f=>({v:f.v,n:f.n.map(brF4),em:f.em?1:0,glass:f.glass?1:0,gate:f.gate?1:0}))}))},null,1)}
 function brExport(kind){
@@ -3185,7 +3203,7 @@ const el=$('brInfo');if(!el)return;
 if(!genes||!BBOX){el.textContent='—';return}
 let nv=0,ne=0,nf=0,nl=0;for(const P of PARTS){nv+=P.V.length;ne+=P.E.length;nf+=P.F.length;nl+=P.lights.length}
 const bytes=nf*18*4+ne*18*4+nv*12+ne*8;
-el.innerHTML='УЗЛЫ <b>'+nv+'</b> · РЁБРА <b>'+ne+'</b> · ГРАНИ <b>'+nf+'</b><br>СВЕТ <b>'+nl+'</b> · ГРУПП <b>'+GROUPS.length+'</b> · ПЕРЕНОС ≈ <b>'+brFmtB(Math.round(bytes*1.34))+'</b>'}
+el.innerHTML='УЗЛЫ <b>'+nv+'</b> · РЁБРА <b>'+ne+'</b> · ГРАНИ <b>'+nf+'</b><br>СВЕТ <b>'+nl+'</b> · ГРУПП <b>'+GROUPS.length+'</b> · ЯЧЕЕК <b>'+SKIN.reduce((a,s)=>a+(s.i1-s.i0+1)*(s.j1-s.j0+1),0)+'</b> · ПЕРЕНОС ≈ <b>'+brFmtB(Math.round(bytes*1.34))+'</b>'}
 function brUI(){
 if(!$('brSec'))return;
 const w=$('brW');
