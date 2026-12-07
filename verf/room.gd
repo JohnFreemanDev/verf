@@ -8,9 +8,10 @@ const CELL: float = 0.6
 const TICK: float = 0.10
 const WELD_MM: float = 1000.0
 const FOG_REF: float = 18.0
-const VER: String = "room v26"
-const CACHE_VER: String = "c3"
+const VER: String = "room v27"
+const CACHE_VER: String = "c4"
 const CACHE_PATH: String = "user://verf_room_cache.res"
+
 const LINE_SHADER: Shader = preload("res://verf/line.gdshader")
 const HULL_SHADER: Shader = preload("res://verf/hull.gdshader")
 const GLOW_SHADER: Shader = preload("res://verf/glow.gdshader")
@@ -51,7 +52,6 @@ var _lp: PackedVector3Array = PackedVector3Array()
 var _lc: PackedColorArray = PackedColorArray()
 var _li: PackedInt32Array = PackedInt32Array()
 var _surf_class: PackedByteArray = PackedByteArray()
-
 var _st_mesh: ArrayMesh = null
 var _ln_mesh: ArrayMesh = null
 
@@ -65,6 +65,8 @@ var _mat_gpu: ShaderMaterial = null
 var _groups: Array = []
 var _ports: Array = []
 var _cells_w: PackedVector3Array = PackedVector3Array()
+var _deck_cells: PackedVector3Array = PackedVector3Array()
+var _deck_n: int = 0
 
 static var current: VerfRoom = null
 
@@ -114,6 +116,12 @@ static func cells_world() -> PackedVector3Array:
 	if current != null and is_instance_valid(current):
 		return current._cells_w
 	return PackedVector3Array()
+
+func deck_cells() -> PackedVector3Array:
+	return _deck_cells
+
+func deck_parts() -> int:
+	return _deck_n
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -514,7 +522,6 @@ func tick_lines(cam: Camera3D, delta: float) -> void:
 	_last_fwd = cf
 	_last_fov = cam.fov
 	_last_vh = vh2
-
 	var focal2: float = vh2 / (2.0 * tan(deg_to_rad(cam.fov) * 0.5))
 	if focal2 < 1.0:
 		focal2 = 1.0
@@ -525,7 +532,6 @@ func tick_lines(cam: Camera3D, delta: float) -> void:
 	var cue: float = clampf(float(Verf.P.get("cue", 0.52)), 0.0, 1.0)
 	var span: float = maxf(2.0, float(Verf.P.get("fog", 17.0)))
 	var lc: Color = _scaled(Verf.CORE.lerp(Verf.HOT, 0.35), neon)
-
 	var n: int = _ea.size()
 	for i in n:
 		var A: Vector3 = _ea[i]
@@ -630,6 +636,8 @@ func load_mesh(path: String) -> Dictionary:
 			_st_mesh = c.mesh_static
 			_ln_mesh = c.mesh_lines
 			_surf_class = c.surf_class
+			_deck_cells = c.deck_cells
+			_deck_n = c.deck_n
 			_hp = _st_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] if _st_mesh.get_surface_count() > 0 else PackedVector3Array()
 			_cpu_ready = false
 			_mount(c.box_min, c.box_max, res)
@@ -681,12 +689,12 @@ func load_mesh(path: String) -> Dictionary:
 	_eb.resize(cap_edge)
 	_en.resize(cap_edge)
 	_es.resize(cap_edge)
+
 	var ih: int = 0
 	var ie: int = 0
 	var ig: int = 0
 	var it: int = 0
 	var iedge: int = 0
-
 	_lp = PackedVector3Array()
 	_lc = PackedColorArray()
 	_li = PackedInt32Array()
@@ -694,6 +702,8 @@ func load_mesh(path: String) -> Dictionary:
 	_groups = j.get("groups", [])
 	_ports = []
 	_cells_w = PackedVector3Array()
+	_deck_cells = PackedVector3Array()
+	_deck_n = 0
 
 	var bb: Dictionary = j.get("bbox", {})
 	var bsz: Vector3 = _v3(bb.get("size", [10, 3, 10]))
@@ -713,8 +723,9 @@ func load_mesh(path: String) -> Dictionary:
 
 	for p in parts:
 		var pd: Dictionary = p
-		if int(pd.get("deck", 0)) != 0:
-			continue
+		var is_deck: bool = int(pd.get("deck", 0)) != 0
+		if is_deck:
+			_deck_n += 1
 		var raw: Array = pd.get("V", [])
 		var V: Array[Vector3] = []
 		V.resize(raw.size())
@@ -736,7 +747,6 @@ func load_mesh(path: String) -> Dictionary:
 		var FC: Array[Vector3] = []
 		FN.resize(F.size())
 		FC.resize(F.size())
-
 		for fi in F.size():
 			var fd: Dictionary = F[fi]
 			var vs: Array = fd.get("v", [])
@@ -795,6 +805,8 @@ func load_mesh(path: String) -> Dictionary:
 			else:
 				if n.y > 0.85 and c.y > -0.03 and c.y < 0.06:
 					tiles.append(c)
+					if is_deck:
+						_deck_cells.append(Vector3(roundf(c.x / CELL) * CELL, 0.0, roundf(c.z / CELL) * CELL))
 				for i in range(1, vn - 1):
 					_hp[ih] = p0
 					_hp[ih + 1] = V[int(vs[i])]
@@ -803,7 +815,6 @@ func load_mesh(path: String) -> Dictionary:
 					_hn[ih + 1] = n
 					_hn[ih + 2] = n
 					ih += 3
-
 		var adj: Dictionary = {}
 		var vfaces: Dictionary = {}
 		var vf_ready: bool = false
@@ -818,7 +829,6 @@ func load_mesh(path: String) -> Dictionary:
 					adj[key] = [fi]
 				else:
 					(adj[key] as Array).append(fi)
-
 		for e in E:
 			var ea: Array = e
 			if ea.size() < 2:
@@ -860,7 +870,6 @@ func load_mesh(path: String) -> Dictionary:
 				dup += 1
 				continue
 			bucket[hi] = true
-
 			ne += 1
 			var d: Vector3 = dv / dl
 			var is_free: bool = false
@@ -926,7 +935,6 @@ func load_mesh(path: String) -> Dictionary:
 				if N.length() < 1e-6:
 					N = Vector3.UP
 			N = N.normalized()
-
 			var strong: bool = true
 			if is_free:
 				strong = false
@@ -959,8 +967,8 @@ func load_mesh(path: String) -> Dictionary:
 	if mn.x > mx.x:
 		mn = Vector3.ZERO
 		mx = Vector3.ONE
-	var _t_edges: int = Time.get_ticks_msec()
 
+	var _t_edges: int = Time.get_ticks_msec()
 	var nav: Array = j.get("nav", [])
 	for gi in _groups.size():
 		var xf2 := _group_xf(gi)
@@ -998,8 +1006,8 @@ func load_mesh(path: String) -> Dictionary:
 				best = t
 		_spawn = Vector3(best.x, best.y, best.z)
 
-	_info = "%s · групп %d · частей %d · граней %d · рёбер %d (контур %d / деталь %d) · нормалей %d · дублей %d · стекло %d · поле %d · портов %d · клеток %d" % [
-		VER, _groups.size(), parts.size(), nf, ne, ns, ne - ns, hit_n, dup,
+	_info = "%s · групп %d · частей %d (палуба %d) · граней %d · рёбер %d (контур %d / деталь %d) · нормалей %d · дублей %d · стекло %d · поле %d · портов %d · клеток %d" % [
+		VER, _groups.size(), parts.size(), _deck_n, nf, ne, ns, ne - ns, hit_n, dup,
 		_gp.size() / 3, _tp.size() / 3, _ports.size(), _cells_w.size()]
 
 	_st_mesh = _build_static()
@@ -1016,6 +1024,8 @@ func load_mesh(path: String) -> Dictionary:
 	cache.es = _es
 	cache.ports = _ports
 	cache.cells = _cells_w
+	cache.deck_cells = _deck_cells
+	cache.deck_n = _deck_n
 	cache.spawn = _spawn
 	cache.box_min = mn
 	cache.box_max = mx
