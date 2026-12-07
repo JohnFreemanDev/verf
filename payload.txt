@@ -55,6 +55,7 @@ var snap_blocked: int = 0
 var snap_gap: float = 0.6
 var collars_on: bool = true
 var joints: Array = []
+var _cells_hash: Dictionary = {}
 var _col_hull_mi: MeshInstance3D
 var _col_hull_im: ImmediateMesh
 var _col_hull_mat: ShaderMaterial
@@ -848,7 +849,7 @@ func _update_ghost() -> void:
 	var best_score := 1e18
 	snap_blocked = 0
 	for p in placed:
-		var arr: Array = _dock_points(p)
+		var arr: Array = _docks(p)
 		var bmin: Vector3 = p["bmin"]
 		var bmax: Vector3 = p["bmax"]
 		var span: float = maxf(bmax.x - bmin.x, bmax.z - bmin.z)
@@ -904,10 +905,10 @@ func _update_ghost() -> void:
 		ghost_xf = Transform3D(Basis(Vector3(0.0, 1.0, 0.0), ghost_rot), Vector3(gx, 0.0, gz))
 		ghost_snap = ""
 	var cand_cells := VerfLayout.cells_xf(ghost_cells, ghost_xf)
-	var against := room_cells
-	if not chosen.is_empty():
-		against = _cells_without_door(int(chosen["tuid"]), chosen["port"])
-	ghost_ok = not VerfLayout.overlaps(cand_cells, against)
+	if chosen.is_empty():
+		ghost_ok = not _hits_static(cand_cells, -1, Vector3.ZERO)
+	else:
+		ghost_ok = not _hits_static(cand_cells, int(chosen["tuid"]), chosen["port"])
 
 func _place() -> void:
 	if not ghost_ok:
@@ -985,6 +986,7 @@ func _refresh_rec(p: Dictionary, xf: Transform3D) -> void:
 		d["v"] = (xf.basis * s["v"]).normalized()
 		socks.append(d)
 	p["sockets"] = socks
+	p["docks"] = _dock_points(p)
 
 func _spare_trim() -> void:
 	var total := 0
@@ -1111,11 +1113,13 @@ func _drop(p: Dictionary) -> void:
 func _reindex() -> void:
 	room_sockets = []
 	room_cells = PackedVector3Array()
+	_cells_hash = {}
 	for p in placed:
 		room_sockets.append(p["sockets"])
 		var cells: PackedVector3Array = p["cells"]
 		for c in cells:
 			room_cells.append(c)
+			_hash_put(c, int(p["uid"]))
 	_rebuild_joints()
 	for jt in joints:
 		var j: Dictionary = jt
@@ -1124,7 +1128,9 @@ func _reindex() -> void:
 		var steps := maxi(1, int(ceil(ca.distance_to(cb) / (CELL * 0.5))))
 		for s in range(steps + 1):
 			var mp := ca.lerp(cb, float(s) / float(steps))
-			room_cells.append(Vector3(mp.x, 0.0, mp.z))
+			var bc := Vector3(mp.x, 0.0, mp.z)
+			room_cells.append(bc)
+			_hash_put(bc, -1)
 	_build_collars()
 
 func _snapshot() -> Array:
@@ -1397,9 +1403,16 @@ func _sync_look_ui() -> void:
 
 func _in_cells(x: float, z: float) -> bool:
 	var h := CELL * 0.5
-	for c in room_cells:
-		if absf(x - c.x) <= h and absf(z - c.z) <= h:
-			return true
+	var k := _hash_key(x, z)
+	for dy in [-1, 0, 1]:
+		for dx in [-1, 0, 1]:
+			var kk := k + Vector2i(dx, dy)
+			if not _cells_hash.has(kk):
+				continue
+			for e in (_cells_hash[kk] as Array):
+				var ed: Dictionary = e
+				if absf(x - float(ed["x"])) <= h and absf(z - float(ed["z"])) <= h:
+					return true
 	return false
 
 func _walkable(x: float, z: float) -> bool:
@@ -1614,7 +1627,7 @@ func _build_overlay() -> void:
 	_ov_im.surface_begin(Mesh.PRIMITIVE_LINES)
 	for p in placed:
 		_cells_draw(_ov_im, p["cells"], Color(0.16, 0.52, 0.64, 1.0), 0.032)
-		_ports_draw(_ov_im, _dock_points(p), Color(Verf.HOT.r * 0.6, Verf.HOT.g * 0.6, Verf.HOT.b * 0.6, 1.0))
+		_ports_draw(_ov_im, _docks(p), Color(Verf.HOT.r * 0.6, Verf.HOT.g * 0.6, Verf.HOT.b * 0.6, 1.0))
 	_ov_im.surface_end()
 	_ov_mi.visible = not nav_on
 
@@ -2511,3 +2524,46 @@ func _build_collars() -> void:
 	_col_hull_mi.visible = mode_ix != 2
 	_col_line_mi.visible = true
 
+
+func _hash_key(x: float, z: float) -> Vector2i:
+	return Vector2i(int(round(x / CELL)), int(round(z / CELL)))
+
+func _hash_put(c: Vector3, uid: int) -> void:
+	var k := _hash_key(c.x, c.z)
+	var rec := {"u": uid, "x": c.x, "y": c.y, "z": c.z}
+	if _cells_hash.has(k):
+		(_cells_hash[k] as Array).append(rec)
+	else:
+		_cells_hash[k] = [rec]
+
+func _hits_static(cand: PackedVector3Array, skip_uid: int, port: Vector3) -> bool:
+	var door := CELL * 1.6
+	var r2 := VerfLayout.OVERLAP_R2
+	for c in cand:
+		var k := _hash_key(c.x, c.z)
+		for dy in [-1, 0, 1]:
+			for dx in [-1, 0, 1]:
+				var kk := k + Vector2i(dx, dy)
+				if not _cells_hash.has(kk):
+					continue
+				for e in (_cells_hash[kk] as Array):
+					var ed: Dictionary = e
+					if absf(c.y - float(ed["y"])) > 0.3:
+						continue
+					var ex := float(ed["x"])
+					var ez := float(ed["z"])
+					if skip_uid >= 0 and int(ed["u"]) == skip_uid:
+						if Vector2(ex - port.x, ez - port.z).length() < door:
+							continue
+					var ddx := c.x - ex
+					var ddz := c.z - ez
+					if ddx * ddx + ddz * ddz < r2:
+						return true
+	return false
+
+func _docks(p: Dictionary) -> Array:
+	if p.has("docks"):
+		return p["docks"]
+	var d := _dock_points(p)
+	p["docks"] = d
+	return d
