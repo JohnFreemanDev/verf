@@ -117,6 +117,18 @@ static func cells_world() -> PackedVector3Array:
 		return current._cells_w
 	return PackedVector3Array()
 
+func room_cells() -> PackedVector3Array:
+	return _cells_w
+
+func room_ports() -> Array:
+	return _ports
+
+func room_spawn() -> Vector3:
+	return _spawn
+
+func room_info() -> String:
+	return _info
+
 func deck_cells() -> PackedVector3Array:
 	return _deck_cells
 

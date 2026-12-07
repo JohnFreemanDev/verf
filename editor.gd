@@ -875,12 +875,12 @@ func _refresh_rec(p: Dictionary, xf: Transform3D) -> void:
 	(n as Node3D).transform = xf
 	var e: Dictionary = VerfLibrary.by_seed.get(String(p["seed"]), {})
 	var cells := PackedVector3Array()
-	for c in (n as VerfRoom).cells_world():
+	for c in (n as VerfRoom).room_cells():
 		cells.append(xf * c)
 	if cells.is_empty():
 		cells = VerfLayout.cells_xf(VerfLibrary.cells_of(e), xf)
 	p["cells"] = cells
-	var src: Array = (n as VerfRoom).sockets()
+	var src: Array = (n as VerfRoom).room_ports()
 	if src.is_empty():
 		src = VerfLibrary.sockets_of(e)
 	var socks: Array = []
@@ -948,7 +948,7 @@ func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 			inst.queue_free()
 			return {}
 		box = _node_aabb(inst)
-		var got: int = inst.cells_world().size()
+		var got: int = inst.room_cells().size()
 		var cells_ok: bool = got == 0 or want_cells == 0 or got == want_cells
 		if _fits(box, wmin, wmax) and cells_ok:
 			good = true
@@ -962,11 +962,11 @@ func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 		_toast("меш " + sd + " не совпал с библиотекой — не ставлю", 2)
 		return {}
 	var cells := PackedVector3Array()
-	for c in inst.cells_world():
+	for c in inst.room_cells():
 		cells.append(xf * c)
 	if cells.is_empty():
 		cells = VerfLayout.cells_xf(VerfLibrary.cells_of(e), xf)
-	var lib_socks := inst.sockets()
+	var lib_socks := inst.room_ports()
 	if lib_socks.is_empty():
 		lib_socks = VerfLibrary.sockets_of(e)
 	if cells.is_empty():
@@ -1770,7 +1770,7 @@ func _build_ui() -> void:
 	bd2.custom_minimum_size = Vector2(78, 30)
 	lr.add_child(bd2)
 	col.add_child(lr)
-	col.add_child(_look_slider("ГАММА ПАНЦИРЯ", "gamma_out", 0.4, 3.0, "Больше 1 — плиты темнее и глубже. Главный рычаг против бледности.", "hull"))
+	col.add_child(_look_slider("ГАММА ПАНЦИРЯ", "gamma_out", 0.4, 3.0, "Больше 1 — плиты темнее и глубже", "hull"))
 	col.add_child(_look_slider("ТОН ПАНЦИРЯ", "tone_gain", 0.2, 2.0, "Множитель освещения плит пола и свода", "hull"))
 	col.add_child(_look_slider("ПОДЪЁМ ТЕНИ", "tone_lift", 0.0, 0.4, "Прибавка к тону — высветляет чёрные швы", "hull"))
 	col.add_child(_look_slider("ТОЛЩИНА", "width", 0.3, 3.0, "Ширина неоновой ленты — закрывает швы между плитами", "look"))
