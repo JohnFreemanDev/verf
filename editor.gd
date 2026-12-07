@@ -49,6 +49,8 @@ var ghost_live: bool = false
 var snap_list: Array = []
 var snap_ix: int = -1
 var snap_sig: String = ""
+var snap_match: bool = true
+var snap_blocked: int = 0
 
 var sel_uid: int = -1
 var hover_uid: int = -1
@@ -395,6 +397,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			KEY_T:
 				_auto_snap()
+				get_viewport().set_input_as_handled()
+				return
+			KEY_Y:
+				_match_toggle()
 				get_viewport().set_input_as_handled()
 				return
 			KEY_M:
@@ -749,7 +755,10 @@ func _occupied(a: Vector3, skip_uid: int) -> bool:
 			continue
 		var arr: Array = p["sockets"]
 		for s in arr:
-			if a.distance_to(s["center"]) < 0.08:
+			var c: Vector3 = s["center"]
+			if absf(c.y - a.y) > 0.6:
+				continue
+			if Vector2(c.x - a.x, c.z - a.z).length() < 0.12:
 				return true
 	return false
 
@@ -802,25 +811,36 @@ func _update_ghost() -> void:
 	var cands: Array = []
 	var best_auto: Dictionary = {}
 	var best_score := 1e18
+	snap_blocked = 0
 	for p in placed:
-		var arr: Array = p["sockets"]
+		var arr: Array = _dock_points(p)
+		var bmin: Vector3 = p["bmin"]
+		var bmax: Vector3 = p["bmax"]
+		var span: float = maxf(bmax.x - bmin.x, bmax.z - bmin.z)
+		var reach: float = SNAP_RADIUS + clampf(span * 0.45, 0.0, 14.0)
 		for ai in arr.size():
+			if cands.size() > 600:
+				break
 			var a: Dictionary = arr[ai]
 			var ac: Vector3 = a["center"]
-			if Vector2(ac.x - cursor.x, ac.z - cursor.z).length() > SNAP_RADIUS:
+			if Vector2(ac.x - cursor.x, ac.z - cursor.z).length() > reach:
 				continue
 			if _occupied(ac, int(p["uid"])):
 				continue
 			for bi in ghost_sockets.size():
 				var b: Dictionary = ghost_sockets[bi]
+				if snap_match and not _ports_match(a, b):
+					snap_blocked += 1
+					continue
 				var xf := VerfLayout.snap(ac, a["n"], b["center"], b["n"])
 				var c := xf * ghost_center
 				var score := Vector2(c.x - cursor.x, c.z - cursor.z).length()
 				var cand := {
 					"xf": xf,
 					"key": str(p["uid"]) + ":" + str(ai) + ":" + str(bi),
-					"desc": String(p["seed"]) + ":" + String(a["d"]) + " → " + String(b["d"]),
-					"port": ac
+					"desc": String(p["seed"]) + ":" + String(a["d"]) + " " + _port_tag(a) + " → " + String(b["d"]) + " " + _port_tag(b),
+					"port": ac,
+					"tuid": int(p["uid"])
 				}
 				cands.append(cand)
 				if score < best_score:
@@ -849,7 +869,10 @@ func _update_ghost() -> void:
 		ghost_xf = Transform3D(Basis(Vector3(0.0, 1.0, 0.0), ghost_rot), Vector3(gx, 0.0, gz))
 		ghost_snap = ""
 	var cand_cells := VerfLayout.cells_xf(ghost_cells, ghost_xf)
-	ghost_ok = not VerfLayout.overlaps(cand_cells, room_cells)
+	var against := room_cells
+	if not chosen.is_empty():
+		against = _cells_without_door(int(chosen["tuid"]), chosen["port"])
+	ghost_ok = not VerfLayout.overlaps(cand_cells, against)
 
 func _place() -> void:
 	if not ghost_ok:
@@ -1458,42 +1481,60 @@ func _build_grid() -> void:
 	var mx: Vector3 = b[1]
 	var cx := roundf((mn.x + mx.x) * 0.5 / CELL) * CELL
 	var cz := roundf((mn.z + mx.z) * 0.5 / CELL) * CELL
-	var reach := clampf(maxf(mx.x - mn.x, mx.z - mn.z) * 0.75 + 6.0, 9.0, 72.0)
-	var sig := "%.2f|%.2f|%.2f|%s|%.2f" % [cx, cz, reach, Verf.pal, float(look["glow"])]
+	var hx := maxf((mx.x - mn.x) * 0.5 + 8.0, 9.0)
+	var hz := maxf((mx.z - mn.z) * 0.5 + 8.0, 9.0)
+	var nx := int(ceil(hx / CELL))
+	var nz := int(ceil(hz / CELL))
+	var step := 1
+	var big := maxi(nx, nz)
+	if big > 300:
+		step = 5
+	if big > 1500:
+		step = 25
+	hx = float(nx) * CELL
+	hz = float(nz) * CELL
+	var sig := "%.2f|%.2f|%.2f|%.2f|%d|%s|%.2f" % [cx, cz, hx, hz, step, Verf.pal, float(look["glow"])]
 	if sig == _grid_sig and _grid_mi.mesh != null:
 		_grid_mi.visible = grid_on and not nav_on
 		return
 	_grid_sig = sig
-	var ext := int(ceil(reach / CELL))
+	_grid_mi.custom_aabb = AABB(Vector3(cx - hx - 2.0, -2.0, cz - hz - 2.0), Vector3(hx * 2.0 + 4.0, 8.0, hz * 2.0 + 4.0))
 	var vp := PackedVector3Array()
 	var vc := PackedColorArray()
 	var c: Color = Verf.CORE
 	var boost := 0.55 + float(look["glow"]) * 0.55
-	for i in range(-ext, ext + 1):
+	for i in range(-nx, nx + 1):
+		if i % step != 0 and i % 5 != 0:
+			continue
 		var tx := cx + (float(i) + 0.5) * CELL
-		var tz := cz + (float(i) + 0.5) * CELL
 		var major := (i % 5 == 0)
 		var k := (0.34 if major else 0.16) * boost
-		var fx := clampf(1.0 - absf(tx - cx) / reach, 0.0, 1.0)
-		var fz := clampf(1.0 - absf(tz - cz) / reach, 0.0, 1.0)
+		var fx := clampf(1.0 - absf(tx - cx) / hx, 0.0, 1.0)
 		var colx := Color(c.r * k * fx, c.g * k * fx, c.b * k * fx, 1.0)
-		var colz := Color(c.r * k * fz, c.g * k * fz, c.b * k * fz, 1.0)
-		vp.append(Vector3(tx, 0.024, cz - reach))
+		vp.append(Vector3(tx, 0.024, cz - hz))
 		vc.append(colx)
-		vp.append(Vector3(tx, 0.024, cz + reach))
+		vp.append(Vector3(tx, 0.024, cz + hz))
 		vc.append(colx)
-		vp.append(Vector3(cx - reach, 0.024, tz))
+	for j in range(-nz, nz + 1):
+		if j % step != 0 and j % 5 != 0:
+			continue
+		var tz := cz + (float(j) + 0.5) * CELL
+		var major2 := (j % 5 == 0)
+		var k2 := (0.34 if major2 else 0.16) * boost
+		var fz := clampf(1.0 - absf(tz - cz) / hz, 0.0, 1.0)
+		var colz := Color(c.r * k2 * fz, c.g * k2 * fz, c.b * k2 * fz, 1.0)
+		vp.append(Vector3(cx - hx, 0.024, tz))
 		vc.append(colz)
-		vp.append(Vector3(cx + reach, 0.024, tz))
+		vp.append(Vector3(cx + hx, 0.024, tz))
 		vc.append(colz)
 	var ac := Color(c.r * 0.62, c.g * 0.62, c.b * 0.62, 1.0)
-	vp.append(Vector3(cx - reach, 0.028, cz))
+	vp.append(Vector3(cx - hx, 0.028, cz))
 	vc.append(ac)
-	vp.append(Vector3(cx + reach, 0.028, cz))
+	vp.append(Vector3(cx + hx, 0.028, cz))
 	vc.append(ac)
-	vp.append(Vector3(cx, 0.028, cz - reach))
+	vp.append(Vector3(cx, 0.028, cz - hz))
 	vc.append(ac)
-	vp.append(Vector3(cx, 0.028, cz + reach))
+	vp.append(Vector3(cx, 0.028, cz + hz))
 	vc.append(ac)
 	var arr: Array = []
 	arr.resize(Mesh.ARRAY_MAX)
@@ -1512,7 +1553,7 @@ func _build_overlay() -> void:
 	_ov_im.surface_begin(Mesh.PRIMITIVE_LINES)
 	for p in placed:
 		_cells_draw(_ov_im, p["cells"], Color(0.16, 0.52, 0.64, 1.0), 0.032)
-		_ports_draw(_ov_im, p["sockets"], Color(Verf.HOT.r * 0.6, Verf.HOT.g * 0.6, Verf.HOT.b * 0.6, 1.0))
+		_ports_draw(_ov_im, _dock_points(p), Color(Verf.HOT.r * 0.6, Verf.HOT.g * 0.6, Verf.HOT.b * 0.6, 1.0))
 	_ov_im.surface_end()
 	_ov_mi.visible = not nav_on
 
@@ -1969,6 +2010,8 @@ func _build_ui() -> void:
 	_tg["autosnap"].custom_minimum_size = Vector2(84, 30)
 	sr2.add_child(_tg["autosnap"])
 	col.add_child(sr2)
+	_tg["match"] = _button("ТОЛЬКО СВОЙ ПРОЁМ · Y", _match_toggle, "Стыковать лишь двери одного типа и близких габаритов. Выключи, чтобы разрешить смешанные")
+	col.add_child(_tg["match"])
 	_tg["snapinfo"] = _label("призрака нет", 9, Color(0.62, 0.66, 0.75))
 	_tg["snapinfo"].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(_tg["snapinfo"])
@@ -2096,7 +2139,7 @@ func _refresh() -> void:
 		if not ghost_live:
 			si.text = "призрака нет · возьми отсек из библиотеки"
 		elif snap_list.is_empty():
-			si.text = "стыков рядом нет · R крутит блок на 90°"
+			si.text = ("проёмы не совпали: %d пар отброшено · Y — разрешить смешанные" % snap_blocked) if snap_blocked > 0 else "стыков рядом нет · R крутит блок на 90°"
 		elif snap_ix >= 0:
 			si.text = "вариант " + str(snap_ix + 1) + " из " + str(snap_list.size()) + " · " + String(snap_list[snap_ix]["desc"])
 		else:
@@ -2180,3 +2223,81 @@ func _build_lib_list() -> void:
 		shown += 1
 	if shown == 0:
 		_libbox.add_child(_label("ничего не найдено · сбрось фильтр", 10, Color(0.5, 0.55, 0.65)))
+
+
+func _dock_points(p: Dictionary) -> Array:
+	var real: Array = p["sockets"]
+	if not real.is_empty():
+		return real
+	var out: Array = []
+	var cells: PackedVector3Array = p["cells"]
+	if cells.is_empty():
+		return out
+	var own: Dictionary = {}
+	for c in cells:
+		own[Vector2i(int(round(c.x / CELL)), int(round(c.z / CELL)))] = true
+	var dirs: Array = [
+		["N", Vector3(0, 0, -1), Vector2i(0, -1)],
+		["S", Vector3(0, 0, 1), Vector2i(0, 1)],
+		["W", Vector3(-1, 0, 0), Vector2i(-1, 0)],
+		["E", Vector3(1, 0, 0), Vector2i(1, 0)]]
+	var idx := 0
+	for c in cells:
+		if idx >= 96:
+			break
+		var ki := Vector2i(int(round(c.x / CELL)), int(round(c.z / CELL)))
+		for dd in dirs:
+			var nk: Vector2i = ki + (dd[2] as Vector2i)
+			if own.has(nk):
+				continue
+			var n: Vector3 = dd[1]
+			var u := Vector3(0, 1, 0).cross(n)
+			if u.length() < 1e-4:
+				u = Vector3(1, 0, 0)
+			u = u.normalized()
+			out.append({
+				"gi": 0, "idx": idx, "d": String(dd[0]) + "·авто",
+				"center": Vector3(c.x + n.x * CELL * 0.5, c.y, c.z + n.z * CELL * 0.5),
+				"n": n, "u": u, "v": Vector3(0, 1, 0),
+				"bw": CELL * 0.5, "bh": 0.9, "kind": 0})
+			idx += 1
+			if idx >= 96:
+				break
+	return out
+
+func _cells_without_door(uid: int, port: Vector3) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var r := CELL * 1.6
+	for p in placed:
+		var mine := int(p["uid"]) == uid
+		var cells: PackedVector3Array = p["cells"]
+		for c in cells:
+			if mine and Vector2(c.x - port.x, c.z - port.z).length() < r:
+				continue
+			out.append(c)
+	return out
+
+
+func _port_tag(s: Dictionary) -> String:
+	return "%.1f×%.1f" % [float(s.get("bw", 0.3)) * 2.0, float(s.get("bh", 0.9)) * 2.0]
+
+func _ports_match(a: Dictionary, b: Dictionary) -> bool:
+	if int(a.get("kind", 0)) != int(b.get("kind", 0)):
+		return false
+	var aw := float(a.get("bw", 0.3))
+	var bw2 := float(b.get("bw", 0.3))
+	var ah := float(a.get("bh", 0.9))
+	var bh2 := float(b.get("bh", 0.9))
+	var tw := maxf(0.18, minf(aw, bw2) * 0.28)
+	var th := maxf(0.22, minf(ah, bh2) * 0.28)
+	return absf(aw - bw2) <= tw and absf(ah - bh2) <= th
+
+func _match_toggle() -> void:
+	snap_match = not snap_match
+	snap_ix = -1
+	snap_sig = ""
+	_update_ghost()
+	_redraw()
+	_hud_tick()
+	_refresh()
+	_toast("стыковка: " + ("только свой проём" if snap_match else "любые проёмы"), 0)
