@@ -11,7 +11,9 @@ const CACHE_FILE: String = "user://verf_room_cache.res"
 const SPARE_MAX: int = 6
 const FIT_TOL: float = 0.3
 const MODE_NAMES: Array = ["ПАНЦИРЬ", "ТЕЛО", "КАРКАС"]
-const HELP: String = "ЛКМ — поставить / выбрать · тяни — обзор · ПКМ — панорама\nколесо — масштаб · 1 2 3 — изо / фас / план\nM — режим · G — сетка · C — клетки · V — внутрь\nD — отстыковка: возьми отсек ЛКМ и тяни\nR — следующий стык · T — автостык · Q — отмена / вернуть\nX — удалить · F — к выбранному · H — вписать всё\nCtrl+Z — отменить · Ctrl+S — сохранить · TAB — панель · Esc — меню"
+const LOOK_KEYS: Array = ["width", "glow", "cue", "inner", "shell", "glass", "neon"]
+const LOOK_DEF: Dictionary = {"width": 1.25, "glow": 0.68, "cue": 0.52, "inner": 0.52, "shell": 0.80, "glass": 0.45, "neon": 1.15}
+const HELP: String = "ЛКМ — поставить / выбрать · тяни — обзор · ПКМ — панорама\nколесо — масштаб (или листать стыки) · 1 2 3 — изо / фас / план\nM — режим · G — сетка · C — клетки · V — внутрь\nD — отстыковка · R — следующий стык · T — автостык\nQ — отмена / вернуть · X — удалить · F — к выбранному\nH — вписать всё · Ctrl+Z — отменить · Ctrl+S — сохранить\nTAB — панель · Esc — меню"
 
 var boot_error: String = ""
 
@@ -57,7 +59,8 @@ var _near: float = -1.0
 var mode_ix: int = 0
 var grid_on: bool = true
 var cells_on: bool = false
-var inner_val: float = 0.59
+var look: Dictionary = {}
+var _look_labs: Dictionary = {}
 
 var nav_on: bool = false
 var nav_pos: Vector3 = Vector3()
@@ -97,11 +100,26 @@ var _sb_on: StyleBoxFlat
 var _sb_off_h: StyleBoxFlat
 var _sb_on_h: StyleBoxFlat
 
+func _mk_add() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.vertex_color_use_as_albedo = true
+	m.albedo_color = Color(1, 1, 1, 1)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.disable_receive_shadows = true
+	m.no_depth_test = false
+	return m
+
 func _ready() -> void:
 	name = "Editor"
 	Verf.reset_runtime()
 	VerfRoom.current = null
-	inner_val = float(Verf.P.get("inner", 0.59))
+	for k in LOOK_KEYS:
+		look[k] = float(LOOK_DEF[k])
+		Verf.P[k] = look[k]
 
 	var vp := get_viewport()
 	vp.msaa_3d = Viewport.MSAA_2X
@@ -110,8 +128,10 @@ func _ready() -> void:
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.027, 0.008, 0.035)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
 	env.glow_enabled = false
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	Verf.env = env
 	var we := WorldEnvironment.new()
 	we.environment = env
@@ -125,7 +145,7 @@ func _ready() -> void:
 	add_child(cam)
 	cam.current = true
 
-	_grid_mat = Verf.plain(true)
+	_grid_mat = _mk_add()
 	_grid_mi = MeshInstance3D.new()
 	_grid_mi.name = "Grid"
 	_grid_mi.material_override = _grid_mat
@@ -133,7 +153,7 @@ func _ready() -> void:
 	_grid_mi.custom_aabb = AABB(Vector3(-400, -2, -400), Vector3(800, 8, 800))
 	add_child(_grid_mi)
 
-	_ov_mat = Verf.plain(true)
+	_ov_mat = _mk_add()
 	_ov_im = ImmediateMesh.new()
 	_ov_mi = MeshInstance3D.new()
 	_ov_mi.name = "Overlay"
@@ -143,7 +163,7 @@ func _ready() -> void:
 	_ov_mi.custom_aabb = AABB(Vector3(-400, -20, -400), Vector3(800, 60, 800))
 	add_child(_ov_mi)
 
-	_ghost_mat = Verf.plain(true)
+	_ghost_mat = _mk_add()
 	_ghost_im = ImmediateMesh.new()
 	_ghost_mi = MeshInstance3D.new()
 	_ghost_mi.name = "Ghost"
@@ -955,7 +975,6 @@ func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 	_uid += 1
 	inst.name = "Room_" + sd + "_" + str(_uid)
 	inst.transform = xf
-	VerfSkin.attach(inst, e)
 	var socks: Array = []
 	for s in lib_socks:
 		var d: Dictionary = s.duplicate()
@@ -970,6 +989,7 @@ func _spawn(sd: String, xf: Transform3D) -> Dictionary:
 		"bmin": box.position, "bmax": box.end
 	}
 	placed.append(rec)
+	_apply_look_one(inst)
 	return rec
 
 func _fmt_box(a: AABB) -> String:
@@ -1173,8 +1193,57 @@ func _set_cells(v: bool) -> void:
 	_refresh()
 	_toast("клетки " + ("вкл" if v else "выкл"), 0)
 
+func _apply_look_one(n: Node) -> void:
+	if not is_instance_valid(n):
+		return
+	var w := float(look["width"])
+	var gl := float(look["glow"])
+	var cu := float(look["cue"])
+	var inn := float(look["inner"])
+	var sh := float(look["shell"])
+	var gs := float(look["glass"])
+	var ne := float(look["neon"])
+	var fog := 17.0
+	var mh: ShaderMaterial = n.get("_mat_h")
+	if mh != null:
+		mh.set_shader_parameter("shell", sh)
+		mh.set_shader_parameter("glow_amount", gl)
+		mh.set_shader_parameter("cue", cu)
+		mh.set_shader_parameter("fog_span", fog)
+		mh.set_shader_parameter("core_col", Vector3(Verf.CORE.r, Verf.CORE.g, Verf.CORE.b))
+		mh.set_shader_parameter("glow_col", Vector3(Verf.GLOW.r, Verf.GLOW.g, Verf.GLOW.b))
+	var mg: ShaderMaterial = n.get("_mat_gpu")
+	if mg != null:
+		mg.set_shader_parameter("width_px", w * 2.56)
+		mg.set_shader_parameter("glow_amount", gl)
+		mg.set_shader_parameter("cue", cu)
+		mg.set_shader_parameter("inner", 1.0 if mode_ix == 2 else inn)
+		mg.set_shader_parameter("detail_k", 0.63)
+		mg.set_shader_parameter("fog_span", fog)
+		mg.set_shader_parameter("core_col", Vector3(Verf.CORE.r, Verf.CORE.g, Verf.CORE.b))
+		mg.set_shader_parameter("hot_col", Vector3(Verf.HOT.r, Verf.HOT.g, Verf.HOT.b))
+		mg.set_shader_parameter("glow_col", Vector3(Verf.GLOW.r, Verf.GLOW.g, Verf.GLOW.b))
+	for key in ["_mat_f", "_mat_g", "_mat_t"]:
+		var mm: ShaderMaterial = n.get(key)
+		if mm == null:
+			continue
+		mm.set_shader_parameter("glow_amount", gl * ne)
+		mm.set_shader_parameter("glass_amount", gs)
+		mm.set_shader_parameter("strength", 0.55 * ne)
+		mm.set_shader_parameter("cue", cu)
+		mm.set_shader_parameter("fog_span", fog)
+		mm.set_shader_parameter("core_col", Vector3(Verf.CORE.r, Verf.CORE.g, Verf.CORE.b))
+		mm.set_shader_parameter("hot_col", Vector3(Verf.HOT.r, Verf.HOT.g, Verf.HOT.b))
+		mm.set_shader_parameter("glow_col", Vector3(Verf.GLOW.r, Verf.GLOW.g, Verf.GLOW.b))
+
+func _apply_look() -> void:
+	for k in LOOK_KEYS:
+		Verf.P[k] = look[k]
+	Verf.P["inner"] = 1.0 if mode_ix == 2 else float(look["inner"])
+	for p in placed:
+		_apply_look_one(p["node"])
+
 func _apply_view() -> void:
-	Verf.P["inner"] = 1.0 if mode_ix == 2 else inner_val
 	for p in placed:
 		var n: Node = p["node"]
 		if not is_instance_valid(n):
@@ -1186,6 +1255,7 @@ func _apply_view() -> void:
 		if ml != null:
 			ml.visible = mode_ix != 1
 		(n as VerfRoom).rebuild()
+	_apply_look()
 	if _grid_mi:
 		_grid_mi.visible = grid_on and not nav_on
 	if _ov_mi:
@@ -1193,8 +1263,36 @@ func _apply_view() -> void:
 
 func _restyle_all() -> void:
 	_apply_view()
+	_grid_sig = ""
 	_build_grid()
 	_build_overlay()
+
+func _look_gen() -> void:
+	for k in LOOK_KEYS:
+		look[k] = float(LOOK_DEF[k])
+	_restyle_all()
+	_sync_look_ui()
+	_refresh()
+	_toast("вид как в генераторе · 1.25 / 68% / 52% / 52% / 80% / 45%", 1)
+
+func _look_dark() -> void:
+	look["shell"] = 0.32
+	look["glow"] = 0.9
+	look["cue"] = 0.62
+	look["inner"] = 0.42
+	look["glass"] = 0.35
+	_restyle_all()
+	_sync_look_ui()
+	_refresh()
+	_toast("тёмная палуба · панцирь приглушён, неон ярче", 0)
+
+func _sync_look_ui() -> void:
+	for k in _look_labs:
+		var d: Dictionary = _look_labs[k]
+		var sl: HSlider = d["sl"]
+		var lb: Label = d["lab"]
+		sl.value = float(look[k])
+		lb.text = String(d["title"]) + " · " + ("%.2f" % float(look[k]))
 
 func _in_cells(x: float, z: float) -> bool:
 	var h := CELL * 0.5
@@ -1205,8 +1303,6 @@ func _in_cells(x: float, z: float) -> bool:
 
 func _walkable(x: float, z: float) -> bool:
 	var r := 0.22
-	if VerfSkin.blocked(x, z):
-		return false
 	return _in_cells(x, z) and _in_cells(x + r, z) and _in_cells(x - r, z) and _in_cells(x, z + r) and _in_cells(x, z - r)
 
 func _nav_toggle() -> void:
@@ -1344,7 +1440,7 @@ func _build_grid() -> void:
 	var cx := roundf((mn.x + mx.x) * 0.5 / CELL) * CELL
 	var cz := roundf((mn.z + mx.z) * 0.5 / CELL) * CELL
 	var reach := clampf(maxf(mx.x - mn.x, mx.z - mn.z) * 0.75 + 6.0, 9.0, 72.0)
-	var sig := "%.2f|%.2f|%.2f|%s" % [cx, cz, reach, Verf.pal]
+	var sig := "%.2f|%.2f|%.2f|%s|%.2f" % [cx, cz, reach, Verf.pal, float(look["glow"])]
 	if sig == _grid_sig and _grid_mi.mesh != null:
 		_grid_mi.visible = grid_on and not nav_on
 		return
@@ -1353,31 +1449,32 @@ func _build_grid() -> void:
 	var vp := PackedVector3Array()
 	var vc := PackedColorArray()
 	var c: Color = Verf.CORE
+	var boost := 0.55 + float(look["glow"]) * 0.55
 	for i in range(-ext, ext + 1):
-		var tx := cx + float(i) * CELL
-		var tz := cz + float(i) * CELL
+		var tx := cx + (float(i) + 0.5) * CELL
+		var tz := cz + (float(i) + 0.5) * CELL
 		var major := (i % 5 == 0)
-		var k := 0.20 if major else 0.085
+		var k := (0.34 if major else 0.16) * boost
 		var fx := clampf(1.0 - absf(tx - cx) / reach, 0.0, 1.0)
 		var fz := clampf(1.0 - absf(tz - cz) / reach, 0.0, 1.0)
 		var colx := Color(c.r * k * fx, c.g * k * fx, c.b * k * fx, 1.0)
 		var colz := Color(c.r * k * fz, c.g * k * fz, c.b * k * fz, 1.0)
-		vp.append(Vector3(tx, 0.001, cz - reach))
+		vp.append(Vector3(tx, 0.022, cz - reach))
 		vc.append(colx)
-		vp.append(Vector3(tx, 0.001, cz + reach))
+		vp.append(Vector3(tx, 0.022, cz + reach))
 		vc.append(colx)
-		vp.append(Vector3(cx - reach, 0.001, tz))
+		vp.append(Vector3(cx - reach, 0.022, tz))
 		vc.append(colz)
-		vp.append(Vector3(cx + reach, 0.001, tz))
+		vp.append(Vector3(cx + reach, 0.022, tz))
 		vc.append(colz)
-	var ac := Color(c.r * 0.42, c.g * 0.42, c.b * 0.42, 1.0)
-	vp.append(Vector3(cx - reach, 0.002, cz))
+	var ac := Color(c.r * 0.62, c.g * 0.62, c.b * 0.62, 1.0)
+	vp.append(Vector3(cx - reach, 0.026, cz))
 	vc.append(ac)
-	vp.append(Vector3(cx + reach, 0.002, cz))
+	vp.append(Vector3(cx + reach, 0.026, cz))
 	vc.append(ac)
-	vp.append(Vector3(cx, 0.002, cz - reach))
+	vp.append(Vector3(cx, 0.026, cz - reach))
 	vc.append(ac)
-	vp.append(Vector3(cx, 0.002, cz + reach))
+	vp.append(Vector3(cx, 0.026, cz + reach))
 	vc.append(ac)
 	var arr: Array = []
 	arr.resize(Mesh.ARRAY_MAX)
@@ -1395,8 +1492,8 @@ func _build_overlay() -> void:
 		return
 	_ov_im.surface_begin(Mesh.PRIMITIVE_LINES)
 	for p in placed:
-		_cells_draw(_ov_im, p["cells"], Color(0.10, 0.34, 0.42, 1.0), 0.015)
-		_ports_draw(_ov_im, p["sockets"], Color(Verf.HOT.r * 0.5, Verf.HOT.g * 0.5, Verf.HOT.b * 0.5, 1.0))
+		_cells_draw(_ov_im, p["cells"], Color(0.16, 0.52, 0.64, 1.0), 0.03)
+		_ports_draw(_ov_im, p["sockets"], Color(Verf.HOT.r * 0.6, Verf.HOT.g * 0.6, Verf.HOT.b * 0.6, 1.0))
 	_ov_im.surface_end()
 	_ov_mi.visible = not nav_on
 
@@ -1431,14 +1528,14 @@ func _redraw() -> void:
 				if shown >= 8:
 					break
 				shown += 1
-				var cx: Transform3D = snap_list[i]["xf"]
+				var cx2: Transform3D = snap_list[i]["xf"]
 				_ghost_im.surface_set_color(Color(0.30, 0.26, 0.14, 1.0))
-				_box(_ghost_im, cx * ghost_bmin, cx * ghost_bmax)
+				_box(_ghost_im, cx2 * ghost_bmin, cx2 * ghost_bmax)
 				var pc: Vector3 = snap_list[i]["port"]
 				_ghost_im.surface_set_color(Color(0.55, 0.45, 0.20, 1.0))
 				_ghost_im.surface_add_vertex(pc + Vector3(0, 0.02, 0))
 				_ghost_im.surface_add_vertex(pc + Vector3(0, 0.55, 0))
-		_cells_draw(_ghost_im, VerfLayout.cells_xf(ghost_cells, ghost_xf), Color(base.r * 0.5, base.g * 0.5, base.b * 0.5, 1.0), 0.02)
+		_cells_draw(_ghost_im, VerfLayout.cells_xf(ghost_cells, ghost_xf), Color(base.r * 0.5, base.g * 0.5, base.b * 0.5, 1.0), 0.034)
 		_ghost_im.surface_set_color(base)
 		_box(_ghost_im, ghost_xf * ghost_bmin, ghost_xf * ghost_bmax)
 		var gs: Array = []
@@ -1459,13 +1556,13 @@ func _redraw() -> void:
 	var hr := _rec(hover_uid)
 	if not hr.is_empty():
 		_ghost_im.surface_begin(Mesh.PRIMITIVE_LINES)
-		_outline(hr, Color(1.0, 0.72, 0.28, 1.0), 0.035)
+		_outline(hr, Color(1.0, 0.72, 0.28, 1.0), 0.04)
 		_ghost_im.surface_end()
 		return
 	var sr := _rec(sel_uid)
 	if not sr.is_empty():
 		_ghost_im.surface_begin(Mesh.PRIMITIVE_LINES)
-		_outline(sr, Color(0.25, 0.85, 1.0, 1.0), 0.03)
+		_outline(sr, Color(0.25, 0.85, 1.0, 1.0), 0.04)
 		_ghost_im.surface_end()
 
 func _toast(msg: String, kind: int) -> void:
@@ -1554,29 +1651,30 @@ func _paint(b: Button, on: bool) -> void:
 	b.add_theme_stylebox_override("focus", _sb_on_h if on else _sb_off_h)
 	b.add_theme_color_override("font_color", Verf.HOT if on else Color(0.72, 0.66, 0.70))
 
-func _slider(title: String, key: String, lo: float, hi: float) -> Control:
+func _look_slider(title: String, key: String, lo: float, hi: float, tip: String) -> Control:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 2)
-	var lab := _label(title, 9, Color(0.62, 0.66, 0.75))
+	var lab := _label(title + " · " + ("%.2f" % float(look[key])), 9, Color(0.72, 0.76, 0.84))
 	box.add_child(lab)
 	var s := HSlider.new()
 	s.min_value = lo
 	s.max_value = hi
 	s.step = 0.01
-	s.value = float(Verf.P.get(key, lo))
+	s.value = float(look[key])
 	s.custom_minimum_size = Vector2(0, 18)
-	s.tooltip_text = title
-	s.value_changed.connect(_on_slide.bind(key, lab, title))
+	s.tooltip_text = tip
+	s.value_changed.connect(_on_look.bind(key, lab, title))
 	box.add_child(s)
-	lab.text = "%s · %.2f" % [title, s.value]
+	_look_labs[key] = {"sl": s, "lab": lab, "title": title}
 	return box
 
-func _on_slide(v: float, key: String, lab: Label, title: String) -> void:
-	Verf.P[key] = v
-	lab.text = "%s · %.2f" % [title, v]
-	if key == "inner":
-		inner_val = v
-	_restyle_all()
+func _on_look(v: float, key: String, lab: Label, title: String) -> void:
+	look[key] = v
+	lab.text = title + " · " + ("%.2f" % v)
+	_apply_look()
+	if key == "glow":
+		_grid_sig = ""
+		_build_grid()
 
 func _on_eye(v: float) -> void:
 	nav_eye = v
@@ -1681,6 +1779,24 @@ func _build_ui() -> void:
 	_stat.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(_stat)
 
+	col.add_child(_label("ВИД · КАК В ГЕНЕРАТОРЕ", 10, Color(0.62, 0.66, 0.75)))
+	var lr := HBoxContainer.new()
+	lr.add_theme_constant_override("separation", 3)
+	var bg2 := _button("КАК В ГЕНЕРАТОРЕ", _look_gen, "Ставит генераторные значения: 1.25 / 68% / 52% / 52% / 80% / 45%")
+	bg2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lr.add_child(bg2)
+	var bd2 := _button("ТЕМНЕЕ", _look_dark, "Приглушает панцирь и поднимает неон — тёмная палуба")
+	bd2.custom_minimum_size = Vector2(78, 30)
+	lr.add_child(bd2)
+	col.add_child(lr)
+	col.add_child(_look_slider("ТОЛЩИНА", "width", 0.3, 3.0, "Ширина неоновой ленты"))
+	col.add_child(_look_slider("СВЕЧЕНИЕ", "glow", 0.0, 1.5, "Ореол ленты и панциря, яркость сетки пола"))
+	col.add_child(_look_slider("ГЛУБИНА", "cue", 0.0, 1.0, "Затухание в глубину"))
+	col.add_child(_look_slider("ДЕТАЛИ", "inner", 0.0, 1.0, "Яркость внутренних рёбер"))
+	col.add_child(_look_slider("ПЛОТНОСТЬ", "shell", 0.25, 1.0, "Насыщенность панциря — пол и свод"))
+	col.add_child(_look_slider("СТЕКЛО", "glass", 0.0, 1.0, "Иллюминаторы"))
+	col.add_child(_look_slider("НЕОН", "neon", 0.2, 3.0, "Светильники и энергополе"))
+
 	col.add_child(_label("ПРОСМОТР · M", 10, Color(0.62, 0.66, 0.75)))
 	_mode_row = HBoxContainer.new()
 	_mode_row.add_theme_constant_override("separation", 3)
@@ -1734,7 +1850,7 @@ func _build_ui() -> void:
 	col.add_child(_label("СТЫКОВКА", 10, Color(0.62, 0.66, 0.75)))
 	var sr2 := HBoxContainer.new()
 	sr2.add_theme_constant_override("separation", 3)
-	_tg["snap"] = _button("ДРУГОЙ СТЫК · R", _cycle_snap, "Листает все допустимые варианты крепления. Колесо мыши тоже листает, пока призрак в руке")
+	_tg["snap"] = _button("ДРУГОЙ СТЫК · R", _cycle_snap, "Листает допустимые варианты крепления. Колесо мыши тоже листает")
 	_tg["snap"].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sr2.add_child(_tg["snap"])
 	_tg["autosnap"] = _button("АВТО · T", _auto_snap, "Вернуть автоматический выбор ближайшего стыка")
@@ -1777,10 +1893,6 @@ func _build_ui() -> void:
 		b3.pressed.connect(_on_pal.bind(kk))
 		pal.add_child(b3)
 	col.add_child(pal)
-
-	col.add_child(_slider("ТОЛЩИНА", "width", 0.3, 3.0))
-	col.add_child(_slider("ЯРКОСТЬ", "neon", 0.2, 3.0))
-	col.add_child(_slider("ДЕТАЛИ", "inner", 0.0, 1.0))
 
 	col.add_child(_label("БИБЛИОТЕКА · " + VerfLibrary.info, 10, Color(0.62, 0.66, 0.75)))
 	_libbox = VBoxContainer.new()
@@ -1893,4 +2005,3 @@ func _refresh() -> void:
 			x.custom_minimum_size = Vector2(32, 30)
 			row.add_child(x)
 			_placebox.add_child(row)
-
