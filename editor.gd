@@ -14,7 +14,7 @@ const LOOK_KEYS: Array = ["width", "glow", "cue", "inner", "shell", "glass", "ne
 const LOOK_DEF: Dictionary = {"width": 1.25, "glow": 0.68, "cue": 0.52, "inner": 0.52, "shell": 0.80, "glass": 0.45, "neon": 1.15}
 const HULL_KEYS: Array = ["tone_gain", "tone_lift", "gamma_out"]
 const HULL_DEF: Dictionary = {"tone_gain": 1.0, "tone_lift": 0.0, "gamma_out": 1.0}
-const HELP: String = "ЛКМ — поставить / выбрать · тяни — обзор · ПКМ — панорама\nколесо — масштаб (или листать стыки) · 1 2 3 — изо / фас / план\nM — режим · G — сетка · C — клетки · V — внутрь\nD — отстыковка · R — следующий стык · T — автостык\nQ — отмена / вернуть · X — удалить · F — к выбранному\nH — вписать всё · Ctrl+Z — отменить · Ctrl+S — сохранить\nTAB — панель · Esc — меню"
+const HELP: String = "ЛКМ — поставить / выбрать · тяни — обзор · ПКМ — панорама\nколесо — масштаб (или листать стыки) · 1 2 3 — изо / фас / план\nM — режим · G — сетка · C — клетки · V — внутрь\nSPACE — мышь/обзор внутри · D — отстыковка\nR — следующий стык · T — автостык · Q — отмена / вернуть\nX — удалить · F — к выбранному · H — вписать всё\nCtrl+Z — отменить · Ctrl+S — сохранить · TAB — панель\nEsc — выход с подтверждением"
 
 var boot_error: String = ""
 
@@ -31,6 +31,7 @@ var _spare: Dictionary = {}
 var room_sockets: Array = []
 var room_cells: PackedVector3Array = PackedVector3Array()
 var _undo: Array = []
+var _dirty: bool = false
 
 var ghost_seed: String = ""
 var ghost_entry: Dictionary = {}
@@ -65,6 +66,7 @@ var hull: Dictionary = {}
 var _look_labs: Dictionary = {}
 
 var nav_on: bool = false
+var nav_mouse: bool = true
 var nav_pos: Vector3 = Vector3()
 var nav_yaw: float = 0.0
 var nav_pitch: float = 0.0
@@ -101,6 +103,8 @@ var _sb_off: StyleBoxFlat
 var _sb_on: StyleBoxFlat
 var _sb_off_h: StyleBoxFlat
 var _sb_on_h: StyleBoxFlat
+var _exit_modal: Control = null
+var _exit_text: Label = null
 
 func _mk_add(depth_test: bool) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -147,7 +151,7 @@ func _ready() -> void:
 	add_child(cam)
 	cam.current = true
 
-	_grid_mat = _mk_add(false)
+	_grid_mat = _mk_add(true)
 	_grid_mi = MeshInstance3D.new()
 	_grid_mi.name = "Grid"
 	_grid_mi.material_override = _grid_mat
@@ -196,6 +200,7 @@ func _ready() -> void:
 	_build_grid()
 	_build_overlay()
 	_apply_view()
+	_dirty = false
 	_refresh()
 	_toast("редактор готов · " + VerfLibrary.info, 0)
 
@@ -246,7 +251,7 @@ func _hud_tick() -> void:
 		return
 	var s := "РЕДАКТОР · " + String(MODE_NAMES[mode_ix])
 	if nav_on:
-		s += " · ВНУТРИ"
+		s += " · ВНУТРИ · " + ("ОБЗОР" if nav_mouse else "МЫШЬ")
 	elif not _carry.is_empty() or ghost_live:
 		s += (" · НЕСУ " if not _carry.is_empty() else " · ПРИЗРАК ") + ghost_seed
 		if ghost_snap != "":
@@ -266,11 +271,14 @@ func _hud_tick() -> void:
 		var sr := _rec(sel_uid)
 		if not sr.is_empty():
 			s += " · ВЫБРАН " + String(sr["seed"])
+	if _dirty:
+		s += " · НЕ СОХРАНЕНО"
 	_hud.text = s
 	if _hud2 == null:
 		return
 	if nav_on:
-		_hud2.text = "X %.1f  Z %.1f  ·  %.1f м/с  ·  отсек %d  ·  V — выйти" % [nav_pos.x, nav_pos.z, nav_spd, nav_zone]
+		_hud2.text = "X %.1f  Z %.1f  ·  %.1f м/с  ·  отсек %d  ·  SPACE — %s  ·  V — выйти" % [
+			nav_pos.x, nav_pos.z, nav_spd, nav_zone, ("мышь" if nav_mouse else "обзор")]
 	elif not _carry.is_empty():
 		_hud2.text = "тяни · отпусти ЛКМ — поставить · R — другой стык · T — авто · Q — вернуть"
 	elif detach_arm:
@@ -321,9 +329,27 @@ func _level_deck() -> int:
 			n += 1
 	return n
 
+func _nav_mouse_toggle() -> void:
+	if not nav_on:
+		_toast("сначала войди внутрь · V", 2)
+		return
+	nav_mouse = not nav_mouse
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if nav_mouse else Input.MOUSE_MODE_VISIBLE
+	_refresh()
+	_toast("внутри · " + ("обзор мышью, WASD идти" if nav_mouse else "курсор свободен, WASD идти"), 0)
+
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k0 := event as InputEventKey
+		if _exit_modal != null and _exit_modal.visible:
+			if k0.physical_keycode == KEY_ESCAPE:
+				_exit_show(false)
+				get_viewport().set_input_as_handled()
+			return
+		if k0.physical_keycode == KEY_SPACE and nav_on:
+			_nav_mouse_toggle()
+			get_viewport().set_input_as_handled()
+			return
 		if k0.physical_keycode == KEY_TAB:
 			if _ui:
 				_ui.visible = not _ui.visible
@@ -337,7 +363,7 @@ func _input(event: InputEvent) -> void:
 			_save()
 			get_viewport().set_input_as_handled()
 			return
-	if not nav_on:
+	if not nav_on or not nav_mouse:
 		return
 	if event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
@@ -346,6 +372,8 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _exit_modal != null and _exit_modal.visible:
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kk := event as InputEventKey
 		match kk.physical_keycode:
@@ -547,6 +575,7 @@ func _do_undo() -> void:
 		for it in list:
 			_spawn(String(it["seed"]), it["xf"])
 		_toast("восстановлено отсеков: " + str(list.size()), 0)
+	_dirty = true
 	_reindex()
 	_build_grid()
 	_build_overlay()
@@ -627,6 +656,7 @@ func _detach_rec(p: Dictionary) -> bool:
 	n.visible = false
 	sel_uid = -1
 	hover_uid = -1
+	_dirty = true
 	_reindex()
 	_build_grid()
 	_build_overlay()
@@ -843,6 +873,7 @@ func _place() -> void:
 	snap_sig = ""
 	snap_list = []
 	sel_uid = int(rec["uid"])
+	_dirty = true
 	_reindex()
 	_build_grid()
 	_build_overlay()
@@ -1046,6 +1077,7 @@ func _delete_uid(uid: int) -> void:
 		sel_uid = -1
 	if hover_uid == uid:
 		hover_uid = -1
+	_dirty = true
 	_reindex()
 	_build_grid()
 	_build_overlay()
@@ -1056,6 +1088,7 @@ func _clear_all() -> void:
 	var snap := _snapshot()
 	if snap.size() > 0:
 		_push_undo("clear", {"list": snap})
+		_dirty = true
 	_carry = {}
 	detach_arm = false
 	ghost_live = false
@@ -1078,15 +1111,18 @@ func _sync_layout() -> void:
 		var xf: Transform3D = it["xf"]
 		layout.add(String(it["seed"]), xf.origin, xf.basis.get_euler().y)
 
-func _save() -> void:
+func _save() -> bool:
 	if not _carry.is_empty():
 		_toast("сначала поставь или верни отсек, потом сохраняй", 2)
-		return
+		return false
 	_sync_layout()
 	if layout.save():
+		_dirty = false
+		_refresh()
 		_toast("раскладка сохранена · res://data/layout.json", 1)
-	else:
-		_toast("не удалось записать layout.json", 2)
+		return true
+	_toast("не удалось записать layout.json", 2)
+	return false
 
 func _reload() -> void:
 	_clear_all()
@@ -1102,6 +1138,7 @@ func _reload() -> void:
 	_build_grid()
 	_build_overlay()
 	_apply_view()
+	_dirty = false
 	_refresh()
 	_toast("раскладка перечитана · отсеков " + str(placed.size()), 1)
 
@@ -1284,6 +1321,7 @@ func _walkable(x: float, z: float) -> bool:
 func _nav_toggle() -> void:
 	if nav_on:
 		nav_on = false
+		nav_mouse = true
 		nav_spd = 0.0
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		cam.fov = 60.0
@@ -1315,10 +1353,11 @@ func _nav_toggle() -> void:
 	nav_pos = Vector3(spawn.x, 0.0, spawn.z)
 	nav_pitch = 0.0
 	nav_on = true
+	nav_mouse = true
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	cam.fov = 75.0
 	_apply_view()
-	_toast("внутри · WASD идти, SHIFT бегом, V выйти", 1)
+	_toast("внутри · WASD идти · SPACE — отпустить мышь · V — выйти", 1)
 	_refresh()
 
 func _nav_step(delta: float) -> void:
@@ -1340,8 +1379,8 @@ func _nav_step(delta: float) -> void:
 	var tgt := 1.35 * run
 	var sy := sin(nav_yaw)
 	var cy := cos(nav_yaw)
-	var wx := (sy * f + cy * s) * tgt
-	var wz := (cy * f - sy * s) * tgt
+	var wx := (sy * f - cy * s) * tgt
+	var wz := (cy * f + sy * s) * tgt
 	var nx := nav_pos.x + wx * delta
 	var nz := nav_pos.z + wz * delta
 	if _walkable(nx, nav_pos.z):
@@ -1674,10 +1713,85 @@ func _select_uid(uid: int) -> void:
 	sel_uid = uid
 	_refresh()
 
+func _exit_show(v: bool) -> void:
+	if _exit_modal == null:
+		return
+	_exit_modal.visible = v
+	if v:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		if _exit_text != null:
+			_exit_text.text = "В раскладке есть несохранённые изменения.\nОтсеков: %d · отмен в запасе: %d" % [placed.size(), _undo.size()]
+	elif nav_on and nav_mouse:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func request_exit() -> void:
+	if _exit_modal != null and _exit_modal.visible:
+		_exit_show(false)
+		return
+	if not _carry.is_empty():
+		_carry_restore()
+		_refresh()
+	if _dirty:
+		_exit_show(true)
+		return
+	_exit()
+
+func _exit_save() -> void:
+	if _save():
+		_exit_show(false)
+		_exit()
+
+func _exit_now() -> void:
+	_exit_show(false)
+	_exit()
+
 func _exit() -> void:
 	if not _carry.is_empty():
 		_carry_restore()
 	exit_requested.emit()
+
+func _build_exit_modal(layer: CanvasLayer) -> void:
+	_exit_modal = Control.new()
+	_exit_modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_exit_modal.mouse_filter = Control.MOUSE_FILTER_STOP
+	_exit_modal.visible = false
+	layer.add_child(_exit_modal)
+
+	var dim := ColorRect.new()
+	dim.color = Color(0.015, 0.005, 0.02, 0.82)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_exit_modal.add_child(dim)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_exit_modal.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(420, 0)
+	var cs := StyleBoxFlat.new()
+	cs.bg_color = Color(0.06, 0.022, 0.045, 0.99)
+	cs.border_color = Verf.HOT
+	cs.set_border_width_all(2)
+	cs.set_corner_radius_all(14)
+	cs.content_margin_left = 20.0
+	cs.content_margin_right = 20.0
+	cs.content_margin_top = 18.0
+	cs.content_margin_bottom = 18.0
+	card.add_theme_stylebox_override("panel", cs)
+	center.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	card.add_child(vb)
+
+	vb.add_child(_label("ВЫЙТИ ИЗ РЕДАКТОРА?", 16, Verf.HOT))
+	_exit_text = _label("", 11, Color(0.80, 0.84, 0.90))
+	_exit_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(_exit_text)
+
+	vb.add_child(_button("СОХРАНИТЬ И ВЫЙТИ", _exit_save, "Записать layout.json и вернуться в меню"))
+	vb.add_child(_button("ВЫЙТИ БЕЗ СОХРАНЕНИЯ", _exit_now, "Изменения будут потеряны"))
+	vb.add_child(_button("ОСТАНТЬСЯ · ESC", func(): _exit_show(false), "Закрыть это окно"))
 
 func _build_ui() -> void:
 	var mono := SystemFont.new()
@@ -1773,7 +1887,7 @@ func _build_ui() -> void:
 	col.add_child(_look_slider("ГАММА ПАНЦИРЯ", "gamma_out", 0.4, 3.0, "Больше 1 — плиты темнее и глубже", "hull"))
 	col.add_child(_look_slider("ТОН ПАНЦИРЯ", "tone_gain", 0.2, 2.0, "Множитель освещения плит пола и свода", "hull"))
 	col.add_child(_look_slider("ПОДЪЁМ ТЕНИ", "tone_lift", 0.0, 0.4, "Прибавка к тону — высветляет чёрные швы", "hull"))
-	col.add_child(_look_slider("ТОЛЩИНА", "width", 0.3, 3.0, "Ширина неоновой ленты — закрывает швы между плитами", "look"))
+	col.add_child(_look_slider("ТОЛЩИНА", "width", 0.3, 3.0, "Ширина неоновой ленты", "look"))
 	col.add_child(_look_slider("СВЕЧЕНИЕ", "glow", 0.0, 1.5, "Ореол ленты и яркость сетки", "look"))
 	col.add_child(_look_slider("ГЛУБИНА", "cue", 0.0, 1.0, "Затухание в глубину", "look"))
 	col.add_child(_look_slider("ДЕТАЛИ", "inner", 0.0, 1.0, "Яркость внутренних рёбер", "look"))
@@ -1814,6 +1928,8 @@ func _build_ui() -> void:
 
 	_tg["nav"] = _button("ОТ 1-ГО ЛИЦА · V", _nav_toggle, "WASD — идти, SHIFT — бегом, V — выйти")
 	col.add_child(_tg["nav"])
+	_tg["navmouse"] = _button("МЫШЬ / ОБЗОР · SPACE", _nav_mouse_toggle, "Внутри отсека: захват мыши для обзора или свободный курсор для панели")
+	col.add_child(_tg["navmouse"])
 
 	var ebox := VBoxContainer.new()
 	ebox.add_theme_constant_override("separation", 2)
@@ -1835,7 +1951,7 @@ func _build_ui() -> void:
 	col.add_child(_label("СТЫКОВКА", 10, Color(0.62, 0.66, 0.75)))
 	var sr2 := HBoxContainer.new()
 	sr2.add_theme_constant_override("separation", 3)
-	_tg["snap"] = _button("ДРУГОЙ СТЫК · R", _cycle_snap, "Листает допустимые варианты крепления. Колесо мыши тоже листает")
+	_tg["snap"] = _button("ДРУГОЙ СТЫК · R", _cycle_snap, "Листает допустимые варианты крепления")
 	_tg["snap"].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sr2.add_child(_tg["snap"])
 	_tg["autosnap"] = _button("АВТО · T", _auto_snap, "Вернуть автоматический выбор ближайшего стыка")
@@ -1894,7 +2010,7 @@ func _build_ui() -> void:
 	acts.add_child(_button("СОХРАНИТЬ · CTRL+S", _save, "Записать раскладку в res://data/layout.json"))
 	acts.add_child(_button("ПЕРЕЧИТАТЬ РАСКЛАДКУ", _reload, "Отбросить текущее и загрузить из файла"))
 	acts.add_child(_button("ОЧИСТИТЬ СЦЕНУ", _clear_all, "Убрать все поставленные отсеки"))
-	acts.add_child(_button("В МЕНЮ", _exit, "Выйти в главное меню"))
+	acts.add_child(_button("В МЕНЮ · ESC", request_exit, "Выход с подтверждением, если есть несохранённое"))
 	col.add_child(acts)
 
 	col.add_child(_label("УПРАВЛЕНИЕ", 10, Color(0.62, 0.66, 0.75)))
@@ -1924,6 +2040,8 @@ func _build_ui() -> void:
 		b4.pressed.connect(_pick.bind(sd))
 		_libbox.add_child(b4)
 
+	_build_exit_modal(layer)
+
 func _refresh() -> void:
 	if _stat == null:
 		return
@@ -1942,15 +2060,21 @@ func _refresh() -> void:
 	elif detach_arm:
 		_stat.text += "\nотстыковка взведена · тяни отсек ЛКМ"
 	_stat.text += "\nотмен в запасе: " + str(_undo.size())
+	_stat.text += "\nсостояние: " + ("НЕ СОХРАНЕНО" if _dirty else "сохранено")
 	if _mode_row:
 		for i in _mode_row.get_child_count():
 			_paint(_mode_row.get_child(i) as Button, i == mode_ix)
 	_paint(_tg.get("grid", null), grid_on)
 	_paint(_tg.get("cells", null), cells_on)
 	_paint(_tg.get("nav", null), nav_on)
+	_paint(_tg.get("navmouse", null), nav_on and nav_mouse)
 	_paint(_tg.get("detach", null), detach_arm or not _carry.is_empty())
 	_paint(_tg.get("snap", null), snap_ix >= 0)
 	_paint(_tg.get("autosnap", null), ghost_live and snap_ix < 0 and snap_list.size() > 0)
+	var nm: Button = _tg.get("navmouse", null)
+	if nm != null:
+		nm.disabled = not nav_on
+		nm.text = ("ОТПУСТИТЬ МЫШЬ · SPACE" if nav_mouse else "ЗАХВАТИТЬ МЫШЬ · SPACE")
 	var si: Label = _tg.get("snapinfo", null)
 	if si != null:
 		if not ghost_live:

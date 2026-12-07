@@ -203,7 +203,8 @@ func _input(event: InputEvent) -> void:
 	if event.physical_keycode != KEY_ESCAPE:
 		return
 	if state == St.EDIT:
-		to_menu()
+		if editor != null and is_instance_valid(editor):
+			editor.call("request_exit")
 		get_viewport().set_input_as_handled()
 		return
 	if state == St.PLAY:
