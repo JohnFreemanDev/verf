@@ -10,8 +10,8 @@ var items: Array = []
 func count() -> int:
 	return items.size()
 
-func add(seed: String, pos: Vector3, rot: float) -> void:
-	items.append({"seed": seed, "pos": pos, "rot": rot})
+func add(sd: String, pos: Vector3, rot: float) -> void:
+	items.append({"seed": sd, "pos": pos, "rot": rot})
 
 func remove_at(i: int) -> void:
 	if i >= 0 and i < items.size():
@@ -59,19 +59,17 @@ func load_file(path: String = PATH) -> bool:
 		items.append({"seed": sd, "rot": float(d.get("rot", 0.0)), "pos": Verf.v3(d.get("pos", [0, 0, 0]))})
 	return true
 
-static func snap(a_center: Vector3, a_n: Vector3, b_center: Vector3, b_n: Vector3) -> Transform3D:
+static func snap(a_center: Vector3, a_n: Vector3, b_center: Vector3, b_n: Vector3, gap: float = 0.0) -> Transform3D:
 	var rot := atan2(-a_n.x, -a_n.z) - atan2(b_n.x, b_n.z)
 	var basis := Basis(Vector3(0.0, 1.0, 0.0), rot)
 	var o := a_center - basis * b_center
+	var na := Vector3(a_n.x, 0.0, a_n.z)
+	if na.length() > 1e-5 and gap > 0.0:
+		o += na.normalized() * gap
 	o.y = 0.0
 	return Transform3D(basis, o)
 
 static func overlaps(cand: PackedVector3Array, existing: PackedVector3Array) -> bool:
-	if cand.size() * existing.size() <= 4096:
-		return _overlaps_small(cand, existing)
-	return _overlaps_grid(cand, existing)
-
-static func _overlaps_small(cand: PackedVector3Array, existing: PackedVector3Array) -> bool:
 	for c in cand:
 		for e in existing:
 			if absf(c.y - e.y) > 0.3:
@@ -88,48 +86,3 @@ static func cells_xf(local: PackedVector3Array, xf: Transform3D) -> PackedVector
 	for i in local.size():
 		out[i] = xf * local[i]
 	return out
-
-
-static func _overlaps_grid(cand: PackedVector3Array, existing: PackedVector3Array) -> bool:
-	if cand.is_empty() or existing.is_empty():
-		return false
-	var r2: float = OVERLAP_R2
-	var r: float = sqrt(r2)
-	var x0: float = INF
-	var x1: float = -INF
-	var z0: float = INF
-	var z1: float = -INF
-	for e in existing:
-		if e.x < x0: x0 = e.x
-		if e.x > x1: x1 = e.x
-		if e.z < z0: z0 = e.z
-		if e.z > z1: z1 = e.z
-	var near := PackedVector3Array()
-	for c in cand:
-		if c.x >= x0 - r and c.x <= x1 + r and c.z >= z0 - r and c.z <= z1 + r:
-			near.append(c)
-	if near.is_empty():
-		return false
-	var cs: float = 0.6
-	var grid: Dictionary = {}
-	for e in existing:
-		var k := Vector2i(int(floor(e.x / cs)), int(floor(e.z / cs)))
-		if grid.has(k):
-			grid[k].append(e)
-		else:
-			grid[k] = [e]
-	for c in near:
-		var gx := int(floor(c.x / cs))
-		var gz := int(floor(c.z / cs))
-		for ox in range(-1, 2):
-			for oz in range(-1, 2):
-				var bucket: Array = grid.get(Vector2i(gx + ox, gz + oz), [])
-				for e in bucket:
-					var ev: Vector3 = e
-					if absf(c.y - ev.y) > 0.3:
-						continue
-					var dx: float = c.x - ev.x
-					var dz: float = c.z - ev.z
-					if dx * dx + dz * dz < r2:
-						return true
-	return false

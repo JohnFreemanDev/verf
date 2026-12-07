@@ -51,6 +51,15 @@ var snap_ix: int = -1
 var snap_sig: String = ""
 var snap_match: bool = true
 var snap_blocked: int = 0
+var snap_gap: float = 0.6
+var collars_on: bool = true
+var joints: Array = []
+var _col_hull_mi: MeshInstance3D
+var _col_hull_im: ImmediateMesh
+var _col_hull_mat: ShaderMaterial
+var _col_line_mi: MeshInstance3D
+var _col_line_im: ImmediateMesh
+var _col_line_mat: StandardMaterial3D
 
 var sel_uid: int = -1
 var hover_uid: int = -1
@@ -184,6 +193,27 @@ func _ready() -> void:
 	_ghost_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_ghost_mi.custom_aabb = AABB(Vector3(-400, -20, -400), Vector3(800, 60, 800))
 	add_child(_ghost_mi)
+
+	_col_hull_mat = ShaderMaterial.new()
+	_col_hull_mat.shader = preload("res://verf/hull.gdshader")
+	_col_hull_im = ImmediateMesh.new()
+	_col_hull_mi = MeshInstance3D.new()
+	_col_hull_mi.name = "CollarHull"
+	_col_hull_mi.mesh = _col_hull_im
+	_col_hull_mi.material_override = _col_hull_mat
+	_col_hull_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_col_hull_mi.custom_aabb = AABB(Vector3(-600, -20, -600), Vector3(1200, 60, 1200))
+	add_child(_col_hull_mi)
+
+	_col_line_mat = _mk_add(true)
+	_col_line_im = ImmediateMesh.new()
+	_col_line_mi = MeshInstance3D.new()
+	_col_line_mi.name = "CollarLines"
+	_col_line_mi.mesh = _col_line_im
+	_col_line_mi.material_override = _col_line_mat
+	_col_line_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_col_line_mi.custom_aabb = AABB(Vector3(-600, -20, -600), Vector3(1200, 60, 1200))
+	add_child(_col_line_mi)
 
 	layout = VerfLayout.new()
 
@@ -401,6 +431,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			KEY_Y:
 				_match_toggle()
+				get_viewport().set_input_as_handled()
+				return
+			KEY_K:
+				_collar_toggle()
 				get_viewport().set_input_as_handled()
 				return
 			KEY_M:
@@ -832,7 +866,7 @@ func _update_ghost() -> void:
 				if snap_match and not _ports_match(a, b):
 					snap_blocked += 1
 					continue
-				var xf := VerfLayout.snap(ac, a["n"], b["center"], b["n"])
+				var xf := VerfLayout.snap(ac, a["n"], b["center"], b["n"], snap_gap)
 				var c := xf * ghost_center
 				var score := Vector2(c.x - cursor.x, c.z - cursor.z).length()
 				var cand := {
@@ -1081,6 +1115,16 @@ func _reindex() -> void:
 		var cells: PackedVector3Array = p["cells"]
 		for c in cells:
 			room_cells.append(c)
+	_rebuild_joints()
+	for jt in joints:
+		var j: Dictionary = jt
+		var ca: Vector3 = j["ca"]
+		var cb: Vector3 = j["cb"]
+		var steps := maxi(1, int(ceil(ca.distance_to(cb) / (CELL * 0.5))))
+		for s in range(steps + 1):
+			var mp := ca.lerp(cb, float(s) / float(steps))
+			room_cells.append(Vector3(mp.x, 0.0, mp.z))
+	_build_collars()
 
 func _snapshot() -> Array:
 	var out: Array = []
@@ -1268,6 +1312,16 @@ func _push_hull() -> void:
 			continue
 		for k in HULL_KEYS:
 			mh.set_shader_parameter(k, float(hull[k]))
+	if _col_hull_mat != null:
+		_col_hull_mat.set_shader_parameter("core_col", Vector3(Verf.CORE.r, Verf.CORE.g, Verf.CORE.b))
+		_col_hull_mat.set_shader_parameter("bg_col", Vector3(Verf.BG.r, Verf.BG.g, Verf.BG.b))
+		_col_hull_mat.set_shader_parameter("glow_col", Vector3(Verf.GLOW.r, Verf.GLOW.g, Verf.GLOW.b))
+		_col_hull_mat.set_shader_parameter("glow_amount", clampf(float(look["glow"]), 0.0, 2.0))
+		_col_hull_mat.set_shader_parameter("shell", clampf(float(look["shell"]), 0.05, 1.0))
+		_col_hull_mat.set_shader_parameter("cue", clampf(float(look["cue"]), 0.0, 1.0))
+		_col_hull_mat.set_shader_parameter("fog_span", 18.0)
+		for k in HULL_KEYS:
+			_col_hull_mat.set_shader_parameter(k, float(hull[k]))
 
 func _apply_look() -> void:
 	for k in LOOK_KEYS:
@@ -1297,12 +1351,18 @@ func _apply_view() -> void:
 		_grid_mi.visible = grid_on and not nav_on
 	if _ov_mi:
 		_ov_mi.visible = cells_on and not nav_on
+	if _col_hull_mi:
+		_col_hull_mi.visible = collars_on and mode_ix != 2 and not joints.is_empty()
+	if _col_line_mi:
+		_col_line_mi.visible = collars_on and not joints.is_empty()
 
 func _restyle_all() -> void:
 	_apply_view()
 	_grid_sig = ""
 	_build_grid()
 	_build_overlay()
+	_build_collars()
+	_push_hull()
 
 func _look_gen() -> void:
 	for k in LOOK_KEYS:
@@ -1720,7 +1780,11 @@ func _paint(b: Button, on: bool) -> void:
 func _look_slider(title: String, key: String, lo: float, hi: float, tip: String, kind: String) -> Control:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 2)
-	var cur: float = float(look[key]) if kind == "look" else float(hull[key])
+	var cur: float = snap_gap
+	if kind == "look":
+		cur = float(look[key])
+	elif kind == "hull":
+		cur = float(hull[key])
 	var lab := _label(title + " · " + ("%.2f" % cur), 9, Color(0.72, 0.76, 0.84))
 	box.add_child(lab)
 	var s := HSlider.new()
@@ -1737,6 +1801,14 @@ func _look_slider(title: String, key: String, lo: float, hi: float, tip: String,
 
 func _on_look(v: float, key: String, lab: Label, title: String, kind: String) -> void:
 	lab.text = title + " · " + ("%.2f" % v)
+	if kind == "gap":
+		snap_gap = v
+		snap_ix = -1
+		snap_sig = ""
+		_update_ghost()
+		_redraw()
+		_hud_tick()
+		return
 	if kind == "hull":
 		hull[key] = v
 		_push_hull()
@@ -2012,6 +2084,9 @@ func _build_ui() -> void:
 	col.add_child(sr2)
 	_tg["match"] = _button("ТОЛЬКО СВОЙ ПРОЁМ · Y", _match_toggle, "Стыковать лишь двери одного типа и близких габаритов. Выключи, чтобы разрешить смешанные")
 	col.add_child(_tg["match"])
+	_tg["collar"] = _button("ВОРОТНИКИ · K", _collar_toggle, "Муфта на стыке: закрывает зазор и даёт сквозной проход по палубе")
+	col.add_child(_tg["collar"])
+	col.add_child(_look_slider("ЗАЗОР СТЫКА", "gap", 0.0, 1.2, "Разводит плоскости портов на толщину стены, чтобы каркас соседа не вылезал внутри. Кратно 0.6 — сетка палубы сходится", "gap"))
 	_tg["snapinfo"] = _label("призрака нет", 9, Color(0.62, 0.66, 0.75))
 	_tg["snapinfo"].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(_tg["snapinfo"])
@@ -2127,6 +2202,10 @@ func _refresh() -> void:
 	_paint(_tg.get("cells", null), cells_on)
 	_paint(_tg.get("nav", null), nav_on)
 	_paint(_tg.get("navmouse", null), nav_on and nav_mouse)
+	_paint(_tg.get("collar", null), collars_on)
+	var cb: Button = _tg.get("collar", null)
+	if cb != null:
+		cb.text = "ВОРОТНИКИ · K · " + str(joints.size())
 	_paint(_tg.get("detach", null), detach_arm or not _carry.is_empty())
 	_paint(_tg.get("snap", null), snap_ix >= 0)
 	_paint(_tg.get("autosnap", null), ghost_live and snap_ix < 0 and snap_list.size() > 0)
@@ -2301,3 +2380,132 @@ func _match_toggle() -> void:
 	_hud_tick()
 	_refresh()
 	_toast("стыковка: " + ("только свой проём" if snap_match else "любые проёмы"), 0)
+
+
+func _collar_toggle() -> void:
+	collars_on = not collars_on
+	_build_collars()
+	_apply_view()
+	_refresh()
+	_toast("воротники " + ("вкл" if collars_on else "выкл") + " · стыков " + str(joints.size()), 0)
+
+func _rebuild_joints() -> void:
+	joints = []
+	for i in placed.size():
+		var pa: Dictionary = placed[i]
+		var arr_a: Array = pa["sockets"]
+		for k in range(i + 1, placed.size()):
+			var pb: Dictionary = placed[k]
+			var arr_b: Array = pb["sockets"]
+			for sa in arr_a:
+				var a: Dictionary = sa
+				var n: Vector3 = a["n"]
+				var ca: Vector3 = a["center"]
+				for sb in arr_b:
+					var b: Dictionary = sb
+					var nb: Vector3 = b["n"]
+					if n.dot(nb) > -0.85:
+						continue
+					var cb2: Vector3 = b["center"]
+					var d := cb2 - ca
+					var along := d.dot(n)
+					if along < 0.04 or along > 1.35:
+						continue
+					var hw: float = minf(float(a["bw"]), float(b["bw"]))
+					var hh: float = minf(float(a["bh"]), float(b["bh"]))
+					var lat := (d - n * along).length()
+					if lat > maxf(0.15, hw * 0.6):
+						continue
+					joints.append({
+						"a": int(pa["uid"]), "b": int(pb["uid"]),
+						"ca": ca, "cb": cb2, "n": n,
+						"u": a["u"], "v": a["v"],
+						"hw": hw, "hh": hh})
+
+func _cq(a: Vector3, b: Vector3, c: Vector3, d: Vector3, nrm: Vector3) -> void:
+	_col_hull_im.surface_set_normal(nrm)
+	_col_hull_im.surface_add_vertex(a)
+	_col_hull_im.surface_set_normal(nrm)
+	_col_hull_im.surface_add_vertex(b)
+	_col_hull_im.surface_set_normal(nrm)
+	_col_hull_im.surface_add_vertex(c)
+	_col_hull_im.surface_set_normal(nrm)
+	_col_hull_im.surface_add_vertex(a)
+	_col_hull_im.surface_set_normal(nrm)
+	_col_hull_im.surface_add_vertex(c)
+	_col_hull_im.surface_set_normal(nrm)
+	_col_hull_im.surface_add_vertex(d)
+
+func _cl(a: Vector3, b: Vector3) -> void:
+	_col_line_im.surface_add_vertex(a)
+	_col_line_im.surface_add_vertex(b)
+
+func _cring(c0: Vector3, u: Vector3, v: Vector3, hw: float, hh: float) -> void:
+	var p0 := c0 - u * hw - v * hh
+	var p1 := c0 + u * hw - v * hh
+	var p2 := c0 + u * hw + v * hh
+	var p3 := c0 - u * hw + v * hh
+	_cl(p0, p1)
+	_cl(p1, p2)
+	_cl(p2, p3)
+	_cl(p3, p0)
+
+func _build_collars() -> void:
+	if _col_hull_im == null or _col_line_im == null:
+		return
+	_col_hull_im.clear_surfaces()
+	_col_line_im.clear_surfaces()
+	if not collars_on or joints.is_empty():
+		_col_hull_mi.visible = false
+		_col_line_mi.visible = false
+		return
+	var c: Color = Verf.CORE
+	_col_hull_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for jt in joints:
+		var j: Dictionary = jt
+		var ca: Vector3 = j["ca"]
+		var cb: Vector3 = j["cb"]
+		var u: Vector3 = (j["u"] as Vector3).normalized()
+		var v: Vector3 = (j["v"] as Vector3).normalized()
+		var hw: float = float(j["hw"])
+		var hh: float = float(j["hh"])
+		var a0 := ca - u * hw - v * hh
+		var a1 := ca + u * hw - v * hh
+		var a2 := ca + u * hw + v * hh
+		var a3 := ca - u * hw + v * hh
+		var b0 := cb - u * hw - v * hh
+		var b1 := cb + u * hw - v * hh
+		var b2 := cb + u * hw + v * hh
+		var b3 := cb - u * hw + v * hh
+		_cq(a0, a1, b1, b0, -v)
+		_cq(a1, a2, b2, b1, u)
+		_cq(a2, a3, b3, b2, v)
+		_cq(a3, a0, b0, b3, -u)
+	_col_hull_im.surface_end()
+	_col_line_im.surface_begin(Mesh.PRIMITIVE_LINES)
+	var neon: float = clampf(float(look["neon"]), 0.0, 4.0)
+	var lc := Verf.scaled(c.lerp(Verf.HOT, 0.35), neon)
+	var inner: float = clampf(float(look["inner"]), 0.0, 1.0)
+	_col_line_im.surface_set_color(Color(lc.r, lc.g, lc.b, 1.0))
+	for jt in joints:
+		var j2: Dictionary = jt
+		var ca2: Vector3 = j2["ca"]
+		var cb3: Vector3 = j2["cb"]
+		var u2: Vector3 = (j2["u"] as Vector3).normalized()
+		var v2: Vector3 = (j2["v"] as Vector3).normalized()
+		var hw2: float = float(j2["hw"])
+		var hh2: float = float(j2["hh"])
+		_cring(ca2, u2, v2, hw2, hh2)
+		_cring(cb3, u2, v2, hw2, hh2)
+		for sgn in [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]:
+			var off := u2 * (hw2 * float(sgn[0])) + v2 * (hh2 * float(sgn[1]))
+			_cl(ca2 + off, cb3 + off)
+		var span := ca2.distance_to(cb3)
+		var ribs := int(floor(span / 0.3))
+		for r in range(1, ribs + 1):
+			var t := float(r) / float(ribs + 1)
+			_col_line_im.surface_set_color(Color(lc.r * inner * 0.8, lc.g * inner * 0.8, lc.b * inner * 0.8, 1.0))
+			_cring(ca2.lerp(cb3, t), u2, v2, hw2, hh2)
+	_col_line_im.surface_end()
+	_col_hull_mi.visible = mode_ix != 2
+	_col_line_mi.visible = true
