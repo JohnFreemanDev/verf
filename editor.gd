@@ -94,6 +94,10 @@ var _hint: Label
 var _hud: Label
 var _hud2: Label
 var _libbox: VBoxContainer
+var _lib_pick: OptionButton
+var _lib_search: LineEdit
+var _lib_filter: String = ""
+var _lib_only: String = ""
 var _placebox: VBoxContainer
 var _toastbox: VBoxContainer
 var _toasts: Array = []
@@ -181,7 +185,7 @@ func _ready() -> void:
 
 	layout = VerfLayout.new()
 
-	var lib := VerfLibrary.load_lib()
+	var lib := VerfLibrary.load_all()
 	if not bool(lib["ok"]):
 		boot_error = "Библиотека не открылась: " + String(lib["why"]) + "\nПоложи rooms.library.json в res://data/"
 		return
@@ -1620,6 +1624,9 @@ func _toast_tick(delta: float) -> void:
 func _label(t: String, size: int, c: Color) -> Label:
 	var l := Label.new()
 	l.text = t
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.custom_minimum_size = Vector2(0, 0)
 	l.add_theme_font_override("font", _font)
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", c)
@@ -1651,6 +1658,9 @@ func _button(t: String, fn: Callable, tip: String = "") -> Button:
 	b.add_theme_font_size_override("font_size", 10)
 	b.add_theme_color_override("font_color", Verf.HOT)
 	b.tooltip_text = tip if tip != "" else t
+	b.clip_text = true
+	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.add_theme_stylebox_override("normal", _sb_off)
 	b.add_theme_stylebox_override("hover", _sb_off_h)
 	b.add_theme_stylebox_override("pressed", _sb_on_h)
@@ -1843,7 +1853,8 @@ func _build_ui() -> void:
 
 	_panel = PanelContainer.new()
 	_panel.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
-	_panel.offset_left = -348
+	_panel.clip_contents = true
+	_panel.offset_left = -364
 	_panel.offset_top = 10
 	_panel.offset_bottom = -10
 	_panel.offset_right = -10
@@ -1995,7 +2006,28 @@ func _build_ui() -> void:
 		pal.add_child(b3)
 	col.add_child(pal)
 
-	col.add_child(_label("БИБЛИОТЕКА · " + VerfLibrary.info, 10, Color(0.62, 0.66, 0.75)))
+	col.add_child(_label("БИБЛИОТЕКИ · " + VerfLibrary.info, 10, Color(0.62, 0.66, 0.75)))
+	_lib_pick = OptionButton.new()
+	_lib_pick.add_theme_font_override("font", _font)
+	_lib_pick.add_theme_font_size_override("font_size", 10)
+	_lib_pick.custom_minimum_size = Vector2(0, 28)
+	_lib_pick.fit_to_longest_item = false
+	_lib_pick.clip_text = true
+	_lib_pick.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lib_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lib_pick.add_item("ВСЕ БИБЛИОТЕКИ", 0)
+	for li in VerfLibrary.libs.size():
+		var ld: Dictionary = VerfLibrary.libs[li]
+		_lib_pick.add_item(String(ld["name"]) + " · " + str(ld["count"]), li + 1)
+	_lib_pick.item_selected.connect(_on_lib_pick)
+	col.add_child(_lib_pick)
+	_lib_search = LineEdit.new()
+	_lib_search.placeholder_text = "поиск: имя, семя, класс…"
+	_lib_search.add_theme_font_override("font", _font)
+	_lib_search.add_theme_font_size_override("font_size", 10)
+	_lib_search.custom_minimum_size = Vector2(0, 28)
+	_lib_search.text_changed.connect(_on_lib_search)
+	col.add_child(_lib_search)
 	_libbox = VBoxContainer.new()
 	_libbox.add_theme_constant_override("separation", 5)
 	col.add_child(_libbox)
@@ -2022,23 +2054,7 @@ func _build_ui() -> void:
 	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(_hint)
 
-	for e in VerfLibrary.entries:
-		var ee: Dictionary = e
-		var sd := String(ee["seed"])
-		var b4 := Button.new()
-		b4.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b4.custom_minimum_size = Vector2(0, 44)
-		b4.add_theme_font_override("font", _font)
-		b4.add_theme_font_size_override("font_size", 10)
-		b4.add_theme_color_override("font_color", Verf.HOT)
-		b4.add_theme_stylebox_override("normal", _sb_off)
-		b4.add_theme_stylebox_override("hover", _sb_off_h)
-		var dm: Vector3i = ee["dims"]
-		b4.text = "%s · %s\n%d×%d×%d кл · портов %d · %s" % [
-			String(ee["name"]), sd, dm.x, dm.y, dm.z, int(ee["ports"]), String(ee["cls"])]
-		b4.tooltip_text = "Взять «%s» и ставить к портам · семя %s" % [String(ee["name"]), sd]
-		b4.pressed.connect(_pick.bind(sd))
-		_libbox.add_child(b4)
+	_build_lib_list()
 
 	_build_exit_modal(layer)
 
@@ -2115,3 +2131,52 @@ func _refresh() -> void:
 			x.custom_minimum_size = Vector2(32, 30)
 			row.add_child(x)
 			_placebox.add_child(row)
+
+
+func _on_lib_pick(idx: int) -> void:
+	if idx <= 0:
+		_lib_only = ""
+	else:
+		var li := idx - 1
+		_lib_only = String(VerfLibrary.libs[li]["name"]) if li < VerfLibrary.libs.size() else ""
+	_build_lib_list()
+
+func _on_lib_search(t: String) -> void:
+	_lib_filter = t.strip_edges().to_lower()
+	_build_lib_list()
+
+func _build_lib_list() -> void:
+	if _libbox == null:
+		return
+	_clear_box(_libbox)
+	var shown := 0
+	for e in VerfLibrary.entries:
+		var ee: Dictionary = e
+		var libn := String(ee.get("lib", ""))
+		if _lib_only != "" and libn != _lib_only:
+			continue
+		var sd := String(ee["seed"])
+		if _lib_filter != "":
+			var hay := (String(ee["name"]) + " " + sd + " " + String(ee["cls"]) + " " + String(ee["arch"]) + " " + libn).to_lower()
+			if hay.find(_lib_filter) < 0:
+				continue
+		var b4 := Button.new()
+		b4.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b4.custom_minimum_size = Vector2(0, 46)
+		b4.clip_text = true
+		b4.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		b4.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b4.add_theme_font_override("font", _font)
+		b4.add_theme_font_size_override("font_size", 10)
+		b4.add_theme_color_override("font_color", Verf.HOT)
+		b4.add_theme_stylebox_override("normal", _sb_off)
+		b4.add_theme_stylebox_override("hover", _sb_off_h)
+		var dm: Vector3i = ee["dims"]
+		b4.text = "%s · %s\n%d×%d×%d кл · портов %d · %s" % [
+			String(ee["name"]), sd, dm.x, dm.y, dm.z, int(ee["ports"]), libn]
+		b4.tooltip_text = "Взять «%s» · семя %s · библиотека %s" % [String(ee["name"]), sd, libn]
+		b4.pressed.connect(_pick.bind(sd))
+		_libbox.add_child(b4)
+		shown += 1
+	if shown == 0:
+		_libbox.add_child(_label("ничего не найдено · сбрось фильтр", 10, Color(0.5, 0.55, 0.65)))

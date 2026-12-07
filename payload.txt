@@ -1,225 +1,3 @@
-=== FILE: res://main.gd
-extends Node
-
-const GameScript := preload("res://game.gd")
-const RoomEditor := preload("res://editor.gd")
-
-enum St { MENU, PLAY, PAUSE, EDIT }
-
-var state: int = St.MENU
-var game: Node3D = null
-var editor: Node3D = null
-var layer: CanvasLayer
-var menu: Control
-var pause: Control
-var err: Label
-var busy: Label
-var font: SystemFont
-
-func _ready() -> void:
-	process_mode = Node.PROCESS_MODE_ALWAYS
-	font = SystemFont.new()
-	font.font_names = PackedStringArray(["Cascadia Mono", "JetBrains Mono", "Consolas", "DejaVu Sans Mono", "monospace"])
-	layer = CanvasLayer.new()
-	layer.layer = 10
-	add_child(layer)
-	menu = _screen("ВЕРФЬ", "отсеки из генератора · тренога из генератора пехоты", [
-		["ИГРА", Callable(self, "start_game")],
-		["РЕДАКТОР ОТСЕКОВ", Callable(self, "start_editor")],
-		["ВЫХОД", Callable(self, "quit_game")]])
-	layer.add_child(menu)
-	err = Label.new()
-	err.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	err.custom_minimum_size = Vector2(440, 0)
-	err.add_theme_font_override("font", font)
-	err.add_theme_font_size_override("font_size", 14)
-	err.add_theme_color_override("font_color", Color(1.0, 0.45, 0.5))
-	err.visible = false
-	(menu.get_meta("box") as VBoxContainer).add_child(err)
-	busy = Label.new()
-	busy.text = "СБОРКА…"
-	busy.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	busy.add_theme_font_override("font", font)
-	busy.add_theme_font_size_override("font_size", 16)
-	busy.add_theme_color_override("font_color", Verf.HOT)
-	busy.visible = false
-	(menu.get_meta("box") as VBoxContainer).add_child(busy)
-	pause = _screen("ПАУЗА", "тренога ждёт", [
-		["В ГЛАВНОЕ МЕНЮ", Callable(self, "to_menu")],
-		["ВЫХОД", Callable(self, "quit_game")]])
-	pause.visible = false
-	layer.add_child(pause)
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-
-func _screen(title_text: String, sub: String, items: Array) -> Control:
-	var root := Control.new()
-	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root.mouse_filter = Control.MOUSE_FILTER_STOP
-	var bg := ColorRect.new()
-	bg.color = Color(0.02, 0.01, 0.035, 0.94)
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root.add_child(bg)
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root.add_child(center)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 14)
-	box.custom_minimum_size = Vector2(440, 0)
-	center.add_child(box)
-	root.set_meta("box", box)
-	var t := Label.new()
-	t.text = title_text
-	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	t.add_theme_font_override("font", font)
-	t.add_theme_font_size_override("font_size", 36)
-	t.add_theme_color_override("font_color", Verf.HOT)
-	box.add_child(t)
-	var s := Label.new()
-	s.text = sub
-	s.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	s.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	s.add_theme_font_override("font", font)
-	s.add_theme_font_size_override("font_size", 13)
-	s.add_theme_color_override("font_color", Color(0.62, 0.66, 0.75))
-	box.add_child(s)
-	var gap := Control.new()
-	gap.custom_minimum_size = Vector2(0, 10)
-	box.add_child(gap)
-	for it in items:
-		var b := Button.new()
-		b.text = String(it[0])
-		b.custom_minimum_size = Vector2(0, 56)
-		b.add_theme_font_override("font", font)
-		b.add_theme_font_size_override("font_size", 19)
-		b.add_theme_color_override("font_color", Verf.HOT)
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.06, 0.03, 0.07, 0.96)
-		sb.border_color = Verf.CORE
-		sb.set_border_width_all(1)
-		sb.set_corner_radius_all(10)
-		sb.content_margin_left = 18.0
-		sb.content_margin_right = 18.0
-		b.add_theme_stylebox_override("normal", sb)
-		var hot := sb.duplicate() as StyleBoxFlat
-		hot.bg_color = Color(0.17, 0.04, 0.10, 0.98)
-		hot.border_color = Verf.HOT
-		b.add_theme_stylebox_override("hover", hot)
-		b.add_theme_stylebox_override("pressed", hot)
-		b.add_theme_stylebox_override("focus", hot)
-		b.pressed.connect(it[1])
-		box.add_child(b)
-	return root
-
-func _drop_game() -> void:
-	if game != null:
-		if is_instance_valid(game):
-			if game.get_parent() == self:
-				remove_child(game)
-			game.queue_free()
-		game = null
-	if editor != null:
-		if is_instance_valid(editor):
-			if editor.get_parent() == self:
-				remove_child(editor)
-			editor.queue_free()
-		editor = null
-	Verf.reset_runtime()
-	VerfRoom.current = null
-	TripodLines.clear()
-
-func start_game() -> void:
-	if state == St.PLAY:
-		return
-	_drop_game()
-	err.visible = false
-	busy.text = "СБОРКА ОТСЕКА…"
-	busy.visible = true
-	await get_tree().process_frame
-	var t0 := Time.get_ticks_msec()
-	var g := GameScript.new()
-	g.process_mode = Node.PROCESS_MODE_PAUSABLE
-	add_child(g)
-	print("[ВЕРФЬ] сборка сцены: ", Time.get_ticks_msec() - t0, " мс")
-	busy.visible = false
-	if g.boot_error != "":
-		err.text = g.boot_error
-		err.visible = true
-		if g.get_parent() == self:
-			remove_child(g)
-		g.queue_free()
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		return
-	game = g
-	menu.visible = false
-	pause.visible = false
-	get_tree().paused = false
-	state = St.PLAY
-
-func start_editor() -> void:
-	_drop_game()
-	err.visible = false
-	busy.text = "СБОРКА РЕДАКТОРА…"
-	busy.visible = true
-	await get_tree().process_frame
-	var t0 := Time.get_ticks_msec()
-	var e := RoomEditor.new()
-	e.process_mode = Node.PROCESS_MODE_PAUSABLE
-	add_child(e)
-	print("[ВЕРФЬ] редактор: ", Time.get_ticks_msec() - t0, " мс")
-	busy.visible = false
-	var be := String(e.get("boot_error"))
-	if be != "":
-		err.text = be
-		err.visible = true
-		if e.get_parent() == self:
-			remove_child(e)
-		e.queue_free()
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		return
-	e.connect("exit_requested", Callable(self, "to_menu"))
-	editor = e
-	menu.visible = false
-	pause.visible = false
-	get_tree().paused = false
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	state = St.EDIT
-
-func to_menu() -> void:
-	get_tree().paused = false
-	_drop_game()
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	pause.visible = false
-	menu.visible = true
-	busy.visible = false
-	state = St.MENU
-
-func quit_game() -> void:
-	get_tree().quit()
-
-func _input(event: InputEvent) -> void:
-	if not (event is InputEventKey):
-		return
-	if not event.pressed or event.echo:
-		return
-	if event.physical_keycode != KEY_ESCAPE:
-		return
-	if state == St.EDIT:
-		if editor != null and is_instance_valid(editor):
-			editor.call("request_exit")
-		get_viewport().set_input_as_handled()
-		return
-	if state == St.PLAY:
-		state = St.PAUSE
-		get_tree().paused = true
-		pause.visible = true
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		get_viewport().set_input_as_handled()
-	elif state == St.PAUSE:
-		state = St.PLAY
-		get_tree().paused = false
-		pause.visible = false
-		Verf.set_console(Verf.console_mode)
-		get_viewport().set_input_as_handled()
 === FILE: res://editor.gd
 extends Node3D
 
@@ -317,6 +95,10 @@ var _hint: Label
 var _hud: Label
 var _hud2: Label
 var _libbox: VBoxContainer
+var _lib_pick: OptionButton
+var _lib_search: LineEdit
+var _lib_filter: String = ""
+var _lib_only: String = ""
 var _placebox: VBoxContainer
 var _toastbox: VBoxContainer
 var _toasts: Array = []
@@ -404,7 +186,7 @@ func _ready() -> void:
 
 	layout = VerfLayout.new()
 
-	var lib := VerfLibrary.load_lib()
+	var lib := VerfLibrary.load_all()
 	if not bool(lib["ok"]):
 		boot_error = "Библиотека не открылась: " + String(lib["why"]) + "\nПоложи rooms.library.json в res://data/"
 		return
@@ -1843,6 +1625,9 @@ func _toast_tick(delta: float) -> void:
 func _label(t: String, size: int, c: Color) -> Label:
 	var l := Label.new()
 	l.text = t
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.custom_minimum_size = Vector2(0, 0)
 	l.add_theme_font_override("font", _font)
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", c)
@@ -1874,6 +1659,9 @@ func _button(t: String, fn: Callable, tip: String = "") -> Button:
 	b.add_theme_font_size_override("font_size", 10)
 	b.add_theme_color_override("font_color", Verf.HOT)
 	b.tooltip_text = tip if tip != "" else t
+	b.clip_text = true
+	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.add_theme_stylebox_override("normal", _sb_off)
 	b.add_theme_stylebox_override("hover", _sb_off_h)
 	b.add_theme_stylebox_override("pressed", _sb_on_h)
@@ -2066,7 +1854,8 @@ func _build_ui() -> void:
 
 	_panel = PanelContainer.new()
 	_panel.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
-	_panel.offset_left = -348
+	_panel.clip_contents = true
+	_panel.offset_left = -364
 	_panel.offset_top = 10
 	_panel.offset_bottom = -10
 	_panel.offset_right = -10
@@ -2218,7 +2007,28 @@ func _build_ui() -> void:
 		pal.add_child(b3)
 	col.add_child(pal)
 
-	col.add_child(_label("БИБЛИОТЕКА · " + VerfLibrary.info, 10, Color(0.62, 0.66, 0.75)))
+	col.add_child(_label("БИБЛИОТЕКИ · " + VerfLibrary.info, 10, Color(0.62, 0.66, 0.75)))
+	_lib_pick = OptionButton.new()
+	_lib_pick.add_theme_font_override("font", _font)
+	_lib_pick.add_theme_font_size_override("font_size", 10)
+	_lib_pick.custom_minimum_size = Vector2(0, 28)
+	_lib_pick.fit_to_longest_item = false
+	_lib_pick.clip_text = true
+	_lib_pick.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lib_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lib_pick.add_item("ВСЕ БИБЛИОТЕКИ", 0)
+	for li in VerfLibrary.libs.size():
+		var ld: Dictionary = VerfLibrary.libs[li]
+		_lib_pick.add_item(String(ld["name"]) + " · " + str(ld["count"]), li + 1)
+	_lib_pick.item_selected.connect(_on_lib_pick)
+	col.add_child(_lib_pick)
+	_lib_search = LineEdit.new()
+	_lib_search.placeholder_text = "поиск: имя, семя, класс…"
+	_lib_search.add_theme_font_override("font", _font)
+	_lib_search.add_theme_font_size_override("font_size", 10)
+	_lib_search.custom_minimum_size = Vector2(0, 28)
+	_lib_search.text_changed.connect(_on_lib_search)
+	col.add_child(_lib_search)
 	_libbox = VBoxContainer.new()
 	_libbox.add_theme_constant_override("separation", 5)
 	col.add_child(_libbox)
@@ -2245,23 +2055,7 @@ func _build_ui() -> void:
 	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(_hint)
 
-	for e in VerfLibrary.entries:
-		var ee: Dictionary = e
-		var sd := String(ee["seed"])
-		var b4 := Button.new()
-		b4.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b4.custom_minimum_size = Vector2(0, 44)
-		b4.add_theme_font_override("font", _font)
-		b4.add_theme_font_size_override("font_size", 10)
-		b4.add_theme_color_override("font_color", Verf.HOT)
-		b4.add_theme_stylebox_override("normal", _sb_off)
-		b4.add_theme_stylebox_override("hover", _sb_off_h)
-		var dm: Vector3i = ee["dims"]
-		b4.text = "%s · %s\n%d×%d×%d кл · портов %d · %s" % [
-			String(ee["name"]), sd, dm.x, dm.y, dm.z, int(ee["ports"]), String(ee["cls"])]
-		b4.tooltip_text = "Взять «%s» и ставить к портам · семя %s" % [String(ee["name"]), sd]
-		b4.pressed.connect(_pick.bind(sd))
-		_libbox.add_child(b4)
+	_build_lib_list()
 
 	_build_exit_modal(layer)
 
@@ -2338,3 +2132,53 @@ func _refresh() -> void:
 			x.custom_minimum_size = Vector2(32, 30)
 			row.add_child(x)
 			_placebox.add_child(row)
+
+
+func _on_lib_pick(idx: int) -> void:
+	if idx <= 0:
+		_lib_only = ""
+	else:
+		var li := idx - 1
+		_lib_only = String(VerfLibrary.libs[li]["name"]) if li < VerfLibrary.libs.size() else ""
+	_build_lib_list()
+
+func _on_lib_search(t: String) -> void:
+	_lib_filter = t.strip_edges().to_lower()
+	_build_lib_list()
+
+func _build_lib_list() -> void:
+	if _libbox == null:
+		return
+	_clear_box(_libbox)
+	var shown := 0
+	for e in VerfLibrary.entries:
+		var ee: Dictionary = e
+		var libn := String(ee.get("lib", ""))
+		if _lib_only != "" and libn != _lib_only:
+			continue
+		var sd := String(ee["seed"])
+		if _lib_filter != "":
+			var hay := (String(ee["name"]) + " " + sd + " " + String(ee["cls"]) + " " + String(ee["arch"]) + " " + libn).to_lower()
+			if hay.find(_lib_filter) < 0:
+				continue
+		var b4 := Button.new()
+		b4.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b4.custom_minimum_size = Vector2(0, 46)
+		b4.clip_text = true
+		b4.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		b4.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b4.add_theme_font_override("font", _font)
+		b4.add_theme_font_size_override("font_size", 10)
+		b4.add_theme_color_override("font_color", Verf.HOT)
+		b4.add_theme_stylebox_override("normal", _sb_off)
+		b4.add_theme_stylebox_override("hover", _sb_off_h)
+		var dm: Vector3i = ee["dims"]
+		b4.text = "%s · %s\n%d×%d×%d кл · портов %d · %s" % [
+			String(ee["name"]), sd, dm.x, dm.y, dm.z, int(ee["ports"]), libn]
+		b4.tooltip_text = "Взять «%s» · семя %s · библиотека %s" % [String(ee["name"]), sd, libn]
+		b4.pressed.connect(_pick.bind(sd))
+		_libbox.add_child(b4)
+		shown += 1
+	if shown == 0:
+		_libbox.add_child(_label("ничего не найдено · сбрось фильтр", 10, Color(0.5, 0.55, 0.65)))
+
