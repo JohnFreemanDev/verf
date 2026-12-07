@@ -3386,13 +3386,26 @@ animation:vfl-in .26s cubic-bezier(.2,1.2,.3,1);font-family:"Cascadia Mono","Con
 #vfl-fab,#vfl-fab.vfl-left{right:10px;left:auto;bottom:10px;}
 .vfl-toasts{left:8px;right:8px;bottom:70px;max-width:none;}
 .vfl-step span{font-size:8px;}}
+#acts{align-items:stretch}
+#vfl-fab,#vfl-fab.vfl-left{position:static;inset:auto;z-index:auto;display:inline-flex;align-items:stretch;gap:0;flex:0 0 auto;margin:0;border-radius:8px;overflow:hidden;border:1px solid rgba(255,48,70,.55);background:linear-gradient(100deg,#2a0817,#160410);box-shadow:0 10px 26px rgba(0,0,0,.5),0 0 18px rgba(255,0,51,.2);transition:box-shadow .18s,border-color .18s,transform .12s;}
+#vfl-fab:hover{border-color:rgba(255,90,110,.85);box-shadow:0 12px 30px rgba(0,0,0,.55),0 0 26px rgba(255,0,51,.4);transform:translateY(-1px)}
+#vfl-fab:active{transform:scale(.97)}
+#vfl-fab.vfl-off{opacity:1;visibility:visible;pointer-events:auto;transform:none;border-color:rgba(63,217,255,.7);box-shadow:0 10px 26px rgba(0,0,0,.5),0 0 22px rgba(63,217,255,.3)}
+#vfl-fab button{padding:11px 14px;font-size:10.5px;letter-spacing:.16em;gap:7px}
+#vfl-fab .vfl-fq{padding:11px 13px;font-size:13px;line-height:1}
+#vfl-fab .vfl-fn{min-width:19px;padding:1px 6px;font-size:9px}
+.vfl-fbank{display:flex;align-items:center;padding:0 11px;font-family:inherit;font-size:8.5px;letter-spacing:.14em;text-transform:uppercase;color:#9d8792;border-left:1px solid rgba(255,48,70,.28);max-width:104px;overflow:hidden;white-space:nowrap}
+#vfl-fab.vfl-off .vfl-fbank{color:#3fd9ff}
+.vfl-toasts{left:16px;right:auto;bottom:44px;transform:none;max-width:340px}
+@media(max-width:1240px){.vfl-fbank{display:none}}
+@media(max-width:940px){#vfl-fab button{padding:9px 11px;font-size:9px;letter-spacing:.1em}#vfl-fab .vfl-fq{padding:9px 11px;font-size:12px}.vfl-toasts{left:8px;right:8px;bottom:124px;max-width:none}}
 `;
 var st=document.createElement('style');st.textContent=CSS;document.head.appendChild(st);
 
-var S={rooms:{},order:[],sel:{},open:{},q:'',sort:'added',filter:'all',dense:false,auto:true,suppress:true,side:'right',exported:false,panel:false};
+var S={rooms:{},order:[],sel:{},open:{},q:'',sort:'added',filter:'all',dense:false,auto:true,suppress:true,side:'right',exported:false,panel:false,bank:'rooms',autoBank:true};
 var DB=null,suppressNext=false,dragSeed=null,flashSeed=null,el={};
 function ls(k,v){try{if(v===undefined)return localStorage.getItem('vfl_'+k);localStorage.setItem('vfl_'+k,v);}catch(e){}return null;}
-S.side=ls('side')||'right';S.dense=ls('dense')==='1';S.auto=ls('auto')!=='0';S.suppress=ls('sup')!=='0';S.panel=ls('panel')==='1';
+S.side=ls('side')||'right';S.dense=ls('dense')==='1';S.auto=ls('auto')!=='0';S.suppress=ls('sup')!=='0';S.panel=ls('panel')==='1';S.bank=ls('bank')||'rooms';S.autoBank=ls('autobank')!=='0';
 
 function idb(){return new Promise(function(res){if(DB)return res(DB);
 try{var r=indexedDB.open('verf_library',1);
@@ -3422,7 +3435,7 @@ function ingest(s,opt){
       for(var q=0;q<pp.length;q++)pl.push(String(pp[q].d||'?'));}
     var sz=j.bbox.size||[0,0,0];
     var seed=(j.meta&&j.meta.seed)||opt.name||seedGuess();
-    var rec={seed:seed,parts:j.parts.length,groups:(j.groups||[]).length,cells:cells,ports:ports,portList:pl,
+    var rec={seed:seed,bank:(S.autoBank?bankOf(j):S.bank),parts:j.parts.length,groups:(j.groups||[]).length,cells:cells,ports:ports,portList:pl,
       size:[+(+sz[0]).toFixed(2),+(+sz[1]).toFixed(2),+(+sz[2]).toFixed(2)],
       dims:[Math.round(sz[0]/0.6),Math.round(sz[1]/0.6),Math.round(sz[2]/0.6)],added:Date.now(),data:j};
     var isNew=!S.rooms[seed];
@@ -3498,6 +3511,23 @@ function readFiles(files){
     rd.readAsText(f);
   });
 }
+function bankList(){var m={};for(var k in S.rooms){var b=String(S.rooms[k].bank||'rooms');m[b]=(m[b]||0)+1;}
+if(S.bank!=='*'&&!m[S.bank])m[S.bank]=0;return m;}
+function paintBanks(){if(!el.bank)return;var m=bankList(),cur=S.bank;
+var opts=[['*','ВСЕ БАНКИ']];Object.keys(m).sort().forEach(function(b){opts.push([b,b+' · '+m[b]]);});
+el.bank.innerHTML='';opts.forEach(function(o){var op=mk('option',null,el.bank,o[1]);op.value=o[0];});
+el.bank.value=cur;if(el.fbank)el.fbank.textContent=(S.bank==='*'?'ВСЕ':S.bank);}
+var ARCHBANK={straight:'corridors',turn:'corridors',tee:'corridors',cross:'corridors',
+room:'rooms',hall:'halls',store:'stores',tech:'tech',lab:'labs',bay:'hangars'};
+function bankOf(j){
+var a=String((j&&(j.arch||(j.genes&&j.genes.arch)))||'').toLowerCase();
+return ARCHBANK[a]||'misc';}
+function resortBanks(){
+var n=0;
+for(var k in S.rooms){var r=S.rooms[k],b=bankOf(r.data);
+if(String(r.bank||'rooms')!==b){r.bank=b;n++;dbPut(r);}}
+render();
+toast(n?('Разложено по классам: '+n+' отсеков'):'Всё уже лежит по своим банкам',n?'ok':'warn');}
 function visible(){
   var out=[];
   for(var i=0;i<S.order.length;i++){var r=S.rooms[S.order[i]];if(!r)continue;
@@ -3505,6 +3535,7 @@ function visible(){
     if(S.filter==='ports'&&!r.ports)continue;
     if(S.filter==='chain'&&r.groups<2)continue;
     if(S.filter==='solo'&&r.groups>1)continue;
+if(S.bank!=='*'&&String(r.bank||'rooms')!==S.bank)continue;
     out.push(r);}
   var k=S.sort;
   out.sort(function(a,b){
@@ -3554,6 +3585,19 @@ function build(){
   [['all','все'],['ports','с портами'],['chain','цепи'],['solo','одиночные']]
     .forEach(function(o){var op=mk('option',null,el.filter,o[1]);op.value=o[0];});
   el.filter.onchange=function(){S.filter=el.filter.value;render();};
+var rB=mk('div','vfl-row',c);
+el.bank=mk('select','vfl-sel',rB);
+el.bank.onchange=function(){S.bank=el.bank.value;ls('bank',S.bank);render();};
+var bNew=mk('button','vfl-btn',rB,'＋');bNew.style.flex='0 0 42px';bNew.title='Новый банк';
+bNew.onclick=function(){var n=prompt('Имя банка: латиница, цифры, дефис','hangars');
+if(!n)return;n=String(n).trim().toLowerCase().replace(/[^a-z0-9_-]/g,'');
+if(!n)return;S.bank=n;ls('bank',n);render();toast('Банк: '+n+' · новые отсеки лягут сюда','ok');};
+var rB2=mk('div','vfl-row',c);rB2.style.justifyContent='space-between';
+var cB=mk('label','vfl-chk',rB2);el.ab=mk('input',null,cB);el.ab.type='checkbox';el.ab.checked=S.autoBank;mk('span',null,cB,'банк по классу');
+el.ab.onchange=function(){S.autoBank=el.ab.checked;ls('autobank',S.autoBank?'1':'0');render();};
+var bSrt=mk('button','vfl-btn',rB2,'РАЗЛОЖИТЬ');bSrt.style.flex='0 0 104px';bSrt.title='Переложить уже собранные отсеки по классам';
+bSrt.onclick=resortBanks;
+paintBanks();
   var r3=mk('div','vfl-row',c);r3.style.justifyContent='space-between';
   var c1=mk('label','vfl-chk',r3);el.all=mk('input',null,c1);el.all.type='checkbox';mk('span',null,c1,'выбрать всё');
   el.all.onchange=function(){var v=visible();for(var i=0;i<v.length;i++)S.sel[v[i].seed]=el.all.checked;render();};
@@ -3569,12 +3613,17 @@ function build(){
   var r5=mk('div','vfl-row',f);
   el.exp=mk('button','vfl-btn vfl-exp',r5,'БИБЛИОТЕКА .JSON');el.exp.onclick=doExport;
   el.del=mk('button','vfl-btn vfl-danger',r5,'УДАЛИТЬ');el.del.style.flex='0 0 92px';el.del.onclick=delSelected;
-  mk('div','vfl-hint',f,'один файл rooms.library.json → res://data/');
-  var fab=mk('div');fab.id='vfl-fab';if(S.side==='left')fab.className='vfl-left';document.body.appendChild(fab);el.fab=fab;
+  mk('div','vfl-hint',f,'банк → свой файл *.library.json → res://data/');
+  var fab=mk('div');fab.id='vfl-fab';
+var acts=document.getElementById('acts'),ag=document.getElementById('aGen');
+if(acts){if(ag&&ag.parentNode===acts)acts.insertBefore(fab,ag.nextSibling);else acts.appendChild(fab);}
+else document.body.appendChild(fab);
+el.fab=fab;
   el.fq=mk('button','vfl-fq',fab,'+');el.fq.title='Забрать текущий отсек в библиотеку';el.fq.onclick=capture;
   var fo=mk('button',null,fab);fo.title='Открыть библиотеку (Alt+B)';
   mk('span',null,fo,'БИБЛИОТЕКА');el.fn=mk('span','vfl-fn',fo,'0');
-  fo.onclick=function(){setPanel(true);};
+el.fbank=mk('span','vfl-fbank',fab,'rooms');
+  fo.onclick=function(){setPanel(!S.panel);};
   el.toasts=mk('div','vfl-toasts');document.body.appendChild(el.toasts);
   function zone(node){
     ['dragenter','dragover'].forEach(function(ev){node.addEventListener(ev,function(e){
@@ -3594,13 +3643,19 @@ function build(){
   });
 }
 function doExport(){
+if(S.bank==='*'){var bs=Object.keys(bankList()).sort(),k=0;
+if(!bs.length){toast('Библиотека пуста — нажми «+»','warn');return;}
+var keep=S.bank;
+(function next(){if(k>=bs.length){S.bank=keep;render();return;}
+S.bank=bs[k++];doExport();setTimeout(next,500);})();
+return;}
   var n=selCount(),src=n?visible().filter(function(r){return S.sel[r.seed];}):visible();
   if(!src.length){toast('Библиотека пуста — нажми «+»','warn');return;}
   var rooms=src.map(function(r){var j=JSON.parse(JSON.stringify(r.data));
     j.meta={seed:r.seed,groups:r.groups,cells:r.cells,ports:r.ports,size:r.size,cellsApprox:r.dims,added:new Date(r.added).toISOString()};return j;});
-  download('rooms.library.json',JSON.stringify({version:1,kind:'verf.room.library',rooms:rooms}));
+  download(S.bank+'.library.json',JSON.stringify({version:1,kind:'verf.room.library',bank:S.bank,rooms:rooms}));
   S.exported=true;render();
-  toast('Выгружено '+rooms.length+' → rooms.library.json · положи в data/','ok');
+  toast('Выгружено '+rooms.length+' → '+S.bank+'.library.json · положи в data/','ok');
 }
 function delSelected(){
   var keys=[];for(var k in S.sel)if(S.sel[k]&&S.rooms[k])keys.push(k);
@@ -3614,14 +3669,15 @@ function delSelected(){
     saveOrder();render();toast('Возвращено '+backup.length,'ok');}});
 }
 function render(){
-  var v=visible(),tp=0,tc=0,tpr=0;
+  paintBanks();
+var v=visible(),tp=0,tc=0,tpr=0;
   S.order.forEach(function(k){var r=S.rooms[k];if(r){tp+=r.parts;tc+=r.cells;tpr+=r.ports;}});
   el.badge.textContent=S.order.length;
   if(el.fn)el.fn.textContent=S.order.length;
   el.sR.firstChild.textContent=S.order.length;el.sP.firstChild.textContent=tp;
   el.sC.firstChild.textContent=tc;el.sT.firstChild.textContent=tpr;
   var n=selCount();
-  el.exp.textContent=n?('ВЫГРУЗИТЬ '+n):'БИБЛИОТЕКА .JSON';
+  el.exp.textContent=n?('ВЫГРУЗИТЬ '+n):(S.bank==='*'?'ВЫГРУЗИТЬ ВСЕ БАНКИ':S.bank+'.library.json');
   el.del.disabled=!n;el.exp.disabled=!S.order.length;
   el.all.checked=v.length>0&&v.every(function(r){return S.sel[r.seed];});
   paintBtn();
