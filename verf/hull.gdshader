@@ -1,4 +1,4 @@
-// verf hull v7 · без отступа глубины
+// verf hull v8 · рычаги тона и гаммы, дефолт = прежнее поведение
 shader_type spatial;
 render_mode unshaded, cull_disabled, specular_disabled, ambient_light_disabled, shadows_disabled, world_vertex_coords;
 
@@ -9,6 +9,9 @@ uniform float glow_amount = 0.68;
 uniform float shell = 0.8;
 uniform float cue = 0.52;
 uniform float fog_span = 18.0;
+uniform float tone_gain = 1.0;
+uniform float tone_lift = 0.0;
+uniform float gamma_out = 1.0;
 
 varying vec3 v_nw;
 varying vec3 v_pw;
@@ -45,8 +48,9 @@ void fragment() {
 	float fr = pow(1.0 - fd, 2.4);
 	float lam = clamp(dot(n, normalize(vec3(-0.42, 0.78, -0.46))) * 0.5 + 0.5, 0.0, 1.0);
 	float fog = 1.0 - cue * 0.6 * clamp(v_z / max(fog_span, 1.0), 0.0, 1.0);
-	float tone = clamp((0.30 + 0.30 * lam + 0.20 * fr) * back * fog, 0.0, 0.96);
+	float tone = clamp((0.30 + 0.30 * lam + 0.20 * fr) * back * fog * tone_gain + tone_lift, 0.0, 0.96);
 	vec3 col = mix(bg_col, core_col, tone * (0.45 + 0.55 * shell));
 	col += glow_col * ((0.03 + 0.24 * fr) * glow_amount * fog);
+	col = pow(max(col, vec3(0.0)), vec3(max(gamma_out, 0.05)));
 	ALBEDO = to_lin(col);
 }

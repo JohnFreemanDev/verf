@@ -12,6 +12,8 @@ const FIT_TOL: float = 0.3
 const MODE_NAMES: Array = ["ПАНЦИРЬ", "ТЕЛО", "КАРКАС"]
 const LOOK_KEYS: Array = ["width", "glow", "cue", "inner", "shell", "glass", "neon"]
 const LOOK_DEF: Dictionary = {"width": 1.25, "glow": 0.68, "cue": 0.52, "inner": 0.52, "shell": 0.80, "glass": 0.45, "neon": 1.15}
+const HULL_KEYS: Array = ["tone_gain", "tone_lift", "gamma_out"]
+const HULL_DEF: Dictionary = {"tone_gain": 1.0, "tone_lift": 0.0, "gamma_out": 1.0}
 const HELP: String = "ЛКМ — поставить / выбрать · тяни — обзор · ПКМ — панорама\nколесо — масштаб (или листать стыки) · 1 2 3 — изо / фас / план\nM — режим · G — сетка · C — клетки · V — внутрь\nD — отстыковка · R — следующий стык · T — автостык\nQ — отмена / вернуть · X — удалить · F — к выбранному\nH — вписать всё · Ctrl+Z — отменить · Ctrl+S — сохранить\nTAB — панель · Esc — меню"
 
 var boot_error: String = ""
@@ -58,11 +60,9 @@ var _near: float = -1.0
 var mode_ix: int = 0
 var grid_on: bool = true
 var cells_on: bool = false
-var deck_on: bool = true
-var deck_pow: float = 0.38
 var look: Dictionary = {}
+var hull: Dictionary = {}
 var _look_labs: Dictionary = {}
-var _deck_sig: String = ""
 
 var nav_on: bool = false
 var nav_pos: Vector3 = Vector3()
@@ -84,9 +84,6 @@ var _ov_mat: StandardMaterial3D
 var _grid_mi: MeshInstance3D
 var _grid_mat: StandardMaterial3D
 var _grid_sig: String = ""
-var _deck_mi: MeshInstance3D
-var _deck_im: ImmediateMesh
-var _deck_mat: StandardMaterial3D
 var _font: FontVariation
 var _ui: Control
 var _panel: PanelContainer
@@ -125,6 +122,8 @@ func _ready() -> void:
 	for k in LOOK_KEYS:
 		look[k] = float(LOOK_DEF[k])
 		Verf.P[k] = look[k]
+	for k in HULL_KEYS:
+		hull[k] = float(HULL_DEF[k])
 
 	var vp := get_viewport()
 	vp.msaa_3d = Viewport.MSAA_2X
@@ -133,7 +132,6 @@ func _ready() -> void:
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.027, 0.008, 0.035)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
 	env.glow_enabled = false
 	Verf.env = env
@@ -148,16 +146,6 @@ func _ready() -> void:
 	cam.far = 400.0
 	add_child(cam)
 	cam.current = true
-
-	_deck_mat = _mk_add(true)
-	_deck_im = ImmediateMesh.new()
-	_deck_mi = MeshInstance3D.new()
-	_deck_mi.name = "Deck"
-	_deck_mi.mesh = _deck_im
-	_deck_mi.material_override = _deck_mat
-	_deck_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_deck_mi.custom_aabb = AABB(Vector3(-400, -20, -400), Vector3(800, 60, 800))
-	add_child(_deck_mi)
 
 	_grid_mat = _mk_add(false)
 	_grid_mi = MeshInstance3D.new()
@@ -205,7 +193,6 @@ func _ready() -> void:
 			_spawn(String(it["seed"]), VerfLayout.xf_of(it))
 		_reindex()
 	_frame_all()
-	_build_deck()
 	_build_grid()
 	_build_overlay()
 	_apply_view()
@@ -387,9 +374,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_C:
 				_toggle_cells()
 				return
-			KEY_B:
-				_toggle_deck()
-				return
 			KEY_1:
 				_view_preset(0)
 				return
@@ -564,7 +548,6 @@ func _do_undo() -> void:
 			_spawn(String(it["seed"]), it["xf"])
 		_toast("восстановлено отсеков: " + str(list.size()), 0)
 	_reindex()
-	_build_deck()
 	_build_grid()
 	_build_overlay()
 	_apply_view()
@@ -588,7 +571,6 @@ func _carry_restore() -> void:
 	if not rec.is_empty():
 		_pop_undo("detach", sd)
 		_reindex()
-		_build_deck()
 		_build_grid()
 		_build_overlay()
 		_apply_view()
@@ -646,7 +628,6 @@ func _detach_rec(p: Dictionary) -> bool:
 	sel_uid = -1
 	hover_uid = -1
 	_reindex()
-	_build_deck()
 	_build_grid()
 	_build_overlay()
 	ghost_seed = sd
@@ -863,7 +844,6 @@ func _place() -> void:
 	snap_list = []
 	sel_uid = int(rec["uid"])
 	_reindex()
-	_build_deck()
 	_build_grid()
 	_build_overlay()
 	_apply_view()
@@ -1067,7 +1047,6 @@ func _delete_uid(uid: int) -> void:
 	if hover_uid == uid:
 		hover_uid = -1
 	_reindex()
-	_build_deck()
 	_build_grid()
 	_build_overlay()
 	_refresh()
@@ -1089,7 +1068,6 @@ func _clear_all() -> void:
 	sel_uid = -1
 	hover_uid = -1
 	_reindex()
-	_build_deck()
 	_build_grid()
 	_build_overlay()
 	_refresh()
@@ -1121,7 +1099,6 @@ func _reload() -> void:
 			_spawn(String(it["seed"]), VerfLayout.xf_of(it))
 		_reindex()
 	_frame_all()
-	_build_deck()
 	_build_grid()
 	_build_overlay()
 	_apply_view()
@@ -1202,13 +1179,6 @@ func _toggle_grid() -> void:
 func _toggle_cells() -> void:
 	_set_cells(not cells_on)
 
-func _toggle_deck() -> void:
-	deck_on = not deck_on
-	_deck_sig = ""
-	_build_deck()
-	_refresh()
-	_toast("палуба и свод " + ("вкл" if deck_on else "выкл"), 0)
-
 func _set_grid(v: bool) -> void:
 	grid_on = v
 	_grid_sig = ""
@@ -1224,6 +1194,17 @@ func _set_cells(v: bool) -> void:
 	_refresh()
 	_toast("клетки " + ("вкл" if v else "выкл"), 0)
 
+func _push_hull() -> void:
+	for p in placed:
+		var n: Node = p["node"]
+		if not is_instance_valid(n):
+			continue
+		var mh: ShaderMaterial = n.get("_mat_h")
+		if mh == null:
+			continue
+		for k in HULL_KEYS:
+			mh.set_shader_parameter(k, float(hull[k]))
+
 func _apply_look() -> void:
 	for k in LOOK_KEYS:
 		Verf.P[k] = look[k]
@@ -1232,6 +1213,7 @@ func _apply_look() -> void:
 		var n: Node = p["node"]
 		if is_instance_valid(n):
 			(n as VerfRoom).rebuild()
+	_push_hull()
 
 func _apply_view() -> void:
 	Verf.P["inner"] = 1.0 if mode_ix == 2 else float(look["inner"])
@@ -1246,56 +1228,47 @@ func _apply_view() -> void:
 		if ml != null:
 			ml.visible = mode_ix != 1
 		(n as VerfRoom).rebuild()
+	_push_hull()
 	if _grid_mi:
 		_grid_mi.visible = grid_on and not nav_on
 	if _ov_mi:
 		_ov_mi.visible = cells_on and not nav_on
-	if _deck_mi:
-		_deck_mi.visible = deck_on and mode_ix != 2
 
 func _restyle_all() -> void:
 	_apply_view()
 	_grid_sig = ""
-	_deck_sig = ""
-	_build_deck()
 	_build_grid()
 	_build_overlay()
 
 func _look_gen() -> void:
 	for k in LOOK_KEYS:
 		look[k] = float(LOOK_DEF[k])
-	deck_pow = 0.38
-	deck_on = true
+	for k in HULL_KEYS:
+		hull[k] = float(HULL_DEF[k])
 	_restyle_all()
 	_sync_look_ui()
 	_refresh()
-	_toast("вид как в генераторе · 1.25 / 68% / 52% / 52% / 80% / 45%", 1)
+	_toast("вид как в генераторе · тон 1.00 · подъём 0.00 · гамма 1.00", 1)
 
 func _look_dark() -> void:
-	look["shell"] = 0.34
-	look["glow"] = 0.92
-	look["cue"] = 0.62
-	look["inner"] = 0.42
-	look["glass"] = 0.35
-	deck_pow = 0.22
+	hull["gamma_out"] = 1.85
+	hull["tone_gain"] = 0.72
+	hull["tone_lift"] = 0.0
+	look["glow"] = 0.82
+	look["shell"] = 0.62
 	_restyle_all()
 	_sync_look_ui()
 	_refresh()
-	_toast("тёмная палуба · панцирь приглушён, неон ярче", 0)
+	_toast("тёмная палуба · гамма 1.85 · тон 0.72", 0)
 
 func _sync_look_ui() -> void:
 	for k in _look_labs:
 		var d: Dictionary = _look_labs[k]
 		var sl: HSlider = d["sl"]
 		var lb: Label = d["lab"]
-		sl.value = float(look[k])
-		lb.text = String(d["title"]) + " · " + ("%.2f" % float(look[k]))
-	var ds: HSlider = _tg.get("deck_sl", null)
-	var dl: Label = _tg.get("deck_lab", null)
-	if ds != null:
-		ds.value = deck_pow
-	if dl != null:
-		dl.text = "ПАЛУБА И СВОД · " + ("%.2f" % deck_pow)
+		var v: float = float(look[k]) if d["kind"] == "look" else float(hull[k])
+		sl.value = v
+		lb.text = String(d["title"]) + " · " + ("%.2f" % v)
 
 func _in_cells(x: float, z: float) -> bool:
 	var h := CELL * 0.5
@@ -1405,14 +1378,6 @@ func _quad(im: ImmediateMesh, a: Vector3, b: Vector3, c: Vector3, d: Vector3) ->
 	im.surface_add_vertex(d)
 	im.surface_add_vertex(a)
 
-func _fill(im: ImmediateMesh, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
-	im.surface_add_vertex(a)
-	im.surface_add_vertex(b)
-	im.surface_add_vertex(c)
-	im.surface_add_vertex(a)
-	im.surface_add_vertex(c)
-	im.surface_add_vertex(d)
-
 func _box(im: ImmediateMesh, mn: Vector3, mx: Vector3) -> void:
 	var p: Array = [
 		Vector3(mn.x, mn.y, mn.z), Vector3(mx.x, mn.y, mn.z),
@@ -1441,62 +1406,6 @@ func _ports_draw(im: ImmediateMesh, arr: Array, col: Color) -> void:
 		var n: Vector3 = s["n"] * 0.35
 		im.surface_add_vertex(c)
 		im.surface_add_vertex(c + n)
-
-func _build_deck() -> void:
-	if _deck_im == null:
-		return
-	_deck_im.clear_surfaces()
-	if not deck_on or placed.is_empty() or deck_pow <= 0.001:
-		_deck_mi.visible = false
-		return
-	var sig := "%d|%.3f|%s|%.2f" % [placed.size(), deck_pow, Verf.pal, float(look["glow"])]
-	if sig == _deck_sig and _deck_im.get_surface_count() > 0:
-		_deck_mi.visible = mode_ix != 2
-		return
-	_deck_sig = sig
-	var c: Color = Verf.CORE
-	var k := deck_pow * (0.55 + float(look["glow"]) * 0.6)
-	var plate := Color(c.r * k * 0.42, c.g * k * 0.30, c.b * k * 0.34, 1.0)
-	var seam := Color(c.r * k * 0.95, c.g * k * 0.62, c.b * k * 0.68, 1.0)
-	var h := CELL * 0.5
-	var inset := CELL * 0.44
-	_deck_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	_deck_im.surface_set_color(plate)
-	for p in placed:
-		var n: Node = p["node"]
-		if not is_instance_valid(n):
-			continue
-		var xf: Transform3D = (n as Node3D).transform
-		var top: float = xf.origin.y + float(p["bmax"].y) - 0.03
-		var cells: PackedVector3Array = p["cells"]
-		for cc in cells:
-			var fy: float = cc.y + 0.008
-			_fill(_deck_im,
-				Vector3(cc.x - inset, fy, cc.z - inset), Vector3(cc.x + inset, fy, cc.z - inset),
-				Vector3(cc.x + inset, fy, cc.z + inset), Vector3(cc.x - inset, fy, cc.z + inset))
-			_fill(_deck_im,
-				Vector3(cc.x - inset, top, cc.z + inset), Vector3(cc.x + inset, top, cc.z + inset),
-				Vector3(cc.x + inset, top, cc.z - inset), Vector3(cc.x - inset, top, cc.z - inset))
-	_deck_im.surface_end()
-	_deck_im.surface_begin(Mesh.PRIMITIVE_LINES)
-	_deck_im.surface_set_color(seam)
-	for p in placed:
-		var n: Node = p["node"]
-		if not is_instance_valid(n):
-			continue
-		var xf: Transform3D = (n as Node3D).transform
-		var top: float = xf.origin.y + float(p["bmax"].y) - 0.028
-		var cells: PackedVector3Array = p["cells"]
-		for cc in cells:
-			var fy: float = cc.y + 0.01
-			_quad(_deck_im,
-				Vector3(cc.x - h, fy, cc.z - h), Vector3(cc.x + h, fy, cc.z - h),
-				Vector3(cc.x + h, fy, cc.z + h), Vector3(cc.x - h, fy, cc.z + h))
-			_quad(_deck_im,
-				Vector3(cc.x - h, top, cc.z - h), Vector3(cc.x + h, top, cc.z - h),
-				Vector3(cc.x + h, top, cc.z + h), Vector3(cc.x - h, top, cc.z + h))
-	_deck_im.surface_end()
-	_deck_mi.visible = mode_ix != 2
 
 func _build_grid() -> void:
 	if _grid_mi == null:
@@ -1718,40 +1627,35 @@ func _paint(b: Button, on: bool) -> void:
 	b.add_theme_stylebox_override("focus", _sb_on_h if on else _sb_off_h)
 	b.add_theme_color_override("font_color", Verf.HOT if on else Color(0.72, 0.66, 0.70))
 
-func _look_slider(title: String, key: String, lo: float, hi: float, tip: String) -> Control:
+func _look_slider(title: String, key: String, lo: float, hi: float, tip: String, kind: String) -> Control:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 2)
-	var lab := _label(title + " · " + ("%.2f" % float(look[key])), 9, Color(0.72, 0.76, 0.84))
+	var cur: float = float(look[key]) if kind == "look" else float(hull[key])
+	var lab := _label(title + " · " + ("%.2f" % cur), 9, Color(0.72, 0.76, 0.84))
 	box.add_child(lab)
 	var s := HSlider.new()
 	s.min_value = lo
 	s.max_value = hi
 	s.step = 0.01
-	s.value = float(look[key])
+	s.value = cur
 	s.custom_minimum_size = Vector2(0, 18)
 	s.tooltip_text = tip
-	s.value_changed.connect(_on_look.bind(key, lab, title))
+	s.value_changed.connect(_on_look.bind(key, lab, title, kind))
 	box.add_child(s)
-	_look_labs[key] = {"sl": s, "lab": lab, "title": title}
+	_look_labs[key] = {"sl": s, "lab": lab, "title": title, "kind": kind}
 	return box
 
-func _on_look(v: float, key: String, lab: Label, title: String) -> void:
-	look[key] = v
+func _on_look(v: float, key: String, lab: Label, title: String, kind: String) -> void:
 	lab.text = title + " · " + ("%.2f" % v)
+	if kind == "hull":
+		hull[key] = v
+		_push_hull()
+		return
+	look[key] = v
 	_apply_look()
 	if key == "glow":
 		_grid_sig = ""
-		_deck_sig = ""
 		_build_grid()
-		_build_deck()
-
-func _on_deck(v: float) -> void:
-	deck_pow = v
-	var dl: Label = _tg.get("deck_lab", null)
-	if dl != null:
-		dl.text = "ПАЛУБА И СВОД · " + ("%.2f" % v)
-	_deck_sig = ""
-	_build_deck()
 
 func _on_eye(v: float) -> void:
 	nav_eye = v
@@ -1759,7 +1663,6 @@ func _on_eye(v: float) -> void:
 func _on_pal(k: String) -> void:
 	Verf.set_palette(k)
 	_grid_sig = ""
-	_deck_sig = ""
 	_restyle_all()
 	_refresh()
 	_toast("палитра · " + String(Verf.PALETTES[k]["n"]), 0)
@@ -1857,40 +1760,26 @@ func _build_ui() -> void:
 	_stat.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(_stat)
 
-	col.add_child(_label("ВИД", 10, Color(0.62, 0.66, 0.75)))
+	col.add_child(_label("ВИД · СВЕДЕНИЕ С ГЕНЕРАТОРОМ", 10, Color(0.62, 0.66, 0.75)))
 	var lr := HBoxContainer.new()
 	lr.add_theme_constant_override("separation", 3)
-	var bg2 := _button("КАК В ГЕНЕРАТОРЕ", _look_gen, "Генераторные значения: 1.25 / 68% / 52% / 52% / 80% / 45%")
+	var bg2 := _button("КАК В ГЕНЕРАТОРЕ", _look_gen, "Все рычаги в исходные значения")
 	bg2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lr.add_child(bg2)
-	var bd2 := _button("ТЕМНЕЕ", _look_dark, "Приглушает панцирь и поднимает неон")
+	var bd2 := _button("ТЕМНЕЕ", _look_dark, "Гамма 1.85 · тон 0.72 — тёмная палуба, яркий неон")
 	bd2.custom_minimum_size = Vector2(78, 30)
 	lr.add_child(bd2)
 	col.add_child(lr)
-	col.add_child(_look_slider("ТОЛЩИНА", "width", 0.3, 3.0, "Ширина неоновой ленты"))
-	col.add_child(_look_slider("СВЕЧЕНИЕ", "glow", 0.0, 1.5, "Ореол ленты, яркость сетки и палубы"))
-	col.add_child(_look_slider("ГЛУБИНА", "cue", 0.0, 1.0, "Затухание в глубину"))
-	col.add_child(_look_slider("ДЕТАЛИ", "inner", 0.0, 1.0, "Яркость внутренних рёбер"))
-	col.add_child(_look_slider("ПЛОТНОСТЬ", "shell", 0.25, 1.0, "Насыщенность панциря"))
-	col.add_child(_look_slider("СТЕКЛО", "glass", 0.0, 1.0, "Иллюминаторы"))
-	col.add_child(_look_slider("НЕОН", "neon", 0.2, 3.0, "Светильники и энергополе"))
-
-	var dbox := VBoxContainer.new()
-	dbox.add_theme_constant_override("separation", 2)
-	var dlab := _label("ПАЛУБА И СВОД · " + ("%.2f" % deck_pow), 9, Color(0.72, 0.76, 0.84))
-	dbox.add_child(dlab)
-	var dsl := HSlider.new()
-	dsl.min_value = 0.0
-	dsl.max_value = 1.0
-	dsl.step = 0.01
-	dsl.value = deck_pow
-	dsl.custom_minimum_size = Vector2(0, 18)
-	dsl.tooltip_text = "Подсветка плит пола и свода — рисует редактор поверх отсека"
-	dsl.value_changed.connect(_on_deck)
-	dbox.add_child(dsl)
-	col.add_child(dbox)
-	_tg["deck_sl"] = dsl
-	_tg["deck_lab"] = dlab
+	col.add_child(_look_slider("ГАММА ПАНЦИРЯ", "gamma_out", 0.4, 3.0, "Больше 1 — плиты темнее и глубже. Главный рычаг против бледности.", "hull"))
+	col.add_child(_look_slider("ТОН ПАНЦИРЯ", "tone_gain", 0.2, 2.0, "Множитель освещения плит пола и свода", "hull"))
+	col.add_child(_look_slider("ПОДЪЁМ ТЕНИ", "tone_lift", 0.0, 0.4, "Прибавка к тону — высветляет чёрные швы", "hull"))
+	col.add_child(_look_slider("ТОЛЩИНА", "width", 0.3, 3.0, "Ширина неоновой ленты — закрывает швы между плитами", "look"))
+	col.add_child(_look_slider("СВЕЧЕНИЕ", "glow", 0.0, 1.5, "Ореол ленты и яркость сетки", "look"))
+	col.add_child(_look_slider("ГЛУБИНА", "cue", 0.0, 1.0, "Затухание в глубину", "look"))
+	col.add_child(_look_slider("ДЕТАЛИ", "inner", 0.0, 1.0, "Яркость внутренних рёбер", "look"))
+	col.add_child(_look_slider("ПЛОТНОСТЬ", "shell", 0.25, 1.0, "Насыщенность панциря", "look"))
+	col.add_child(_look_slider("СТЕКЛО", "glass", 0.0, 1.0, "Иллюминаторы", "look"))
+	col.add_child(_look_slider("НЕОН", "neon", 0.2, 3.0, "Светильники и энергополе", "look"))
 
 	col.add_child(_label("ПРОСМОТР · M", 10, Color(0.62, 0.66, 0.75)))
 	_mode_row = HBoxContainer.new()
@@ -1916,8 +1805,7 @@ func _build_ui() -> void:
 	tr.add_theme_constant_override("separation", 3)
 	_tg["grid"] = _button("СЕТКА · G", _toggle_grid, "Сетка пола 0.6 м")
 	_tg["cells"] = _button("КЛЕТКИ · C", _toggle_cells, "Клетки и рамы портов поверх сцены")
-	_tg["deck"] = _button("ПАЛУБА · B", _toggle_deck, "Плиты пола и свода")
-	for k in ["grid", "cells", "deck"]:
+	for k in ["grid", "cells"]:
 		var bt: Button = _tg[k]
 		bt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		bt.add_theme_font_size_override("font_size", 9)
@@ -2045,9 +1933,10 @@ func _refresh() -> void:
 		for s in arr:
 			if not _occupied(s["center"], int(p["uid"])):
 				free_ports += 1
-	_stat.text = "отсеков %d · клеток %d · свободных портов %d\nпросмотр %s · сетка %s · палуба %s" % [
+	_stat.text = "отсеков %d · клеток %d · свободных портов %d\nпросмотр %s · сетка %s · клетки %s" % [
 		placed.size(), room_cells.size(), free_ports,
-		String(MODE_NAMES[mode_ix]), "вкл" if grid_on else "выкл", "вкл" if deck_on else "выкл"]
+		String(MODE_NAMES[mode_ix]), "вкл" if grid_on else "выкл", "вкл" if cells_on else "выкл"]
+	_stat.text += "\nгамма %.2f · тон %.2f · подъём %.2f" % [float(hull["gamma_out"]), float(hull["tone_gain"]), float(hull["tone_lift"])]
 	if not _carry.is_empty():
 		_stat.text += "\nнесу " + String(_carry["seed"]) + " · Q — вернуть"
 	elif detach_arm:
@@ -2058,7 +1947,6 @@ func _refresh() -> void:
 			_paint(_mode_row.get_child(i) as Button, i == mode_ix)
 	_paint(_tg.get("grid", null), grid_on)
 	_paint(_tg.get("cells", null), cells_on)
-	_paint(_tg.get("deck", null), deck_on)
 	_paint(_tg.get("nav", null), nav_on)
 	_paint(_tg.get("detach", null), detach_arm or not _carry.is_empty())
 	_paint(_tg.get("snap", null), snap_ix >= 0)
