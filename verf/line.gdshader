@@ -1,4 +1,4 @@
-// verf line v30 · additive gamma, surface-plane lateral
+// verf line v42 · clip-space ribbon, exact pixel width
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -15,6 +15,9 @@ uniform vec3 core_col = vec3(1.0, 0.188, 0.275);
 uniform vec3 hot_col = vec3(1.0, 0.886, 0.902);
 uniform vec3 glow_col = vec3(1.0, 0.0, 0.2);
 uniform float debug_flat = 0.0;
+uniform float lift_base = 0.006;
+uniform float min_core_px = 2.0;
+uniform float width_scale = 1.0;
 
 varying float v_side;
 varying float v_core_px;
@@ -48,6 +51,10 @@ void vertex() {
 	vec3 nrm = NORMAL;
 	float nl = length(nrm);
 	if (nl > 1e-6) { nrm = nrm / nl; } else { nrm = vec3(0.0, 1.0, 0.0); }
+	vec3 an = abs(nrm);
+	if (an.y >= an.x && an.y >= an.z) { nrm = vec3(0.0, nrm.y >= 0.0 ? 1.0 : -1.0, 0.0); }
+	else if (an.x >= an.z) { nrm = vec3(nrm.x >= 0.0 ? 1.0 : -1.0, 0.0, 0.0); }
+	else { nrm = vec3(0.0, 0.0, nrm.z >= 0.0 ? 1.0 : -1.0); }
 
 	float mag = abs(UV.y);
 	float side = UV.y >= 0.0 ? 1.0 : -1.0;
@@ -57,59 +64,47 @@ void vertex() {
 	float dl = length(d);
 	if (dl > 1e-6) { d = d / dl; } else { d = vec3(1.0, 0.0, 0.0); }
 
-	vec3 to_cam = CAMERA_POSITION_WORLD - P;
-	vec3 fwd = -to_cam;
-	float fl = length(fwd);
-	if (fl > 1e-6) { fwd = fwd / fl; } else { fwd = vec3(0.0, 0.0, 1.0); }
+	vec3 W = P + nrm * lift_base;
+	mat4 VP = PROJECTION_MATRIX * VIEW_MATRIX;
+	vec4 c0 = VP * vec4(W, 1.0);
+	vec4 c1 = VP * vec4(W + d * 0.05, 1.0);
+	float w0 = max(c0.w, 1e-5);
+	float w1 = max(c1.w, 1e-5);
+	vec2 q0 = c0.xy / w0 * res * 0.5;
+	vec2 q1 = c1.xy / w1 * res * 0.5;
+	vec2 dir = q1 - q0;
+	float dL = length(dir);
+	if (dL > 1e-3) { dir = dir / dL; } else { dir = vec2(1.0, 0.0); }
+	vec2 per = vec2(-dir.y, dir.x);
 
-	vec3 pv = cross(d, fwd);
-	float pl = length(pv);
-	if (pl < 1e-5) { pv = cross(d, vec3(0.0, 1.0, 0.0)); pl = length(pv); }
-	if (pl < 1e-5) { pv = cross(d, vec3(1.0, 0.0, 0.0)); pl = length(pv); }
-	if (pl > 1e-6) { pv = pv / pl; } else { pv = vec3(1.0, 0.0, 0.0); }
-
-	vec4 vp = VIEW_MATRIX * vec4(P, 1.0);
-	float z = max(-vp.z, 0.15);
+	vec4 vv = VIEW_MATRIX * vec4(W, 1.0);
+	float z = max(-vv.z, 0.15);
 	float span = max(fog_span, 1.0);
 	float dep = clamp(z / 18.0, 0.0, 1.0);
-
-	float taper = 0.72 - 0.28 * dep;
-	if (kind > 0.5) { taper = 1.15 - 0.45 * dep; }
+	float taper = 0.94 - 0.10 * dep;
+	if (kind > 0.5) { taper = 1.10 - 0.14 * dep; }
 	float k = detail_k;
 	if (kind > 0.5) { k = 1.0; }
-
-	float wB = width_px * k * taper;
+	float wB = width_px * k * taper * width_scale;
 	float gk = 1.2;
 	if (kind > 0.5) { gk = 2.6; }
-	float core_px = wB * 0.5;
-	float quad_px = wB * (1.0 + glow_amount * gk) * 0.5 + 0.75;
+	float core_px = max(wB * 0.5, min_core_px);
+	float quad_px = max(wB * (1.0 + glow_amount * gk) * 0.5 + 0.75, core_px + 0.9);
+	if (debug_flat > 0.5) { core_px = 2.0; quad_px = 3.0; }
 
-	mat4 VP = PROJECTION_MATRIX * VIEW_MATRIX;
-	vec4 c0 = VP * vec4(P, 1.0);
-	vec4 c1 = VP * vec4(P + pv * 0.02, 1.0);
-	vec4 e1 = VP * vec4(P + d * 0.02, 1.0);
-	float w0 = max(abs(c0.w), 1e-4);
-	float w1 = max(abs(c1.w), 1e-4);
-	float w2 = max(abs(e1.w), 1e-4);
-	vec2 sd = (c1.xy / w1 - c0.xy / w0) * res * 0.5 / 0.02;
-	vec2 dr = (e1.xy / w2 - c0.xy / w0) * res * 0.5;
-	float dL = length(dr);
-	if (dL > 1e-4) { dr = dr / dL; } else { dr = vec2(1.0, 0.0); }
-	float den = abs(dot(sd, vec2(-dr.y, dr.x)));
-	float hw = clamp(quad_px / max(den, 1e-3), 0.00005, 0.25);
-	if (debug_flat > 0.5) { hw = 0.02; }
-
-	v_real_px = hw * den;
+	v_real_px = quad_px;
 	v_core_px = core_px;
 	v_side = side;
 	v_cc = mix(core_col, hot_col, (1.0 - dep) * 0.4);
-	v_a = 1.0 - cue * 0.8 * clamp(z / span, 0.0, 1.0);
+	v_a = 1.0 - cue * 0.6 * clamp(z / span, 0.0, 1.0);
 	v_halo = glow_amount * 0.10;
 	if (kind > 0.5) { v_halo = glow_amount * 0.30; }
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
 
-	VERTEX = P + pv * (side * hw) + nrm * (0.004 + hw * 0.9);
+	vec2 off = per * (side * quad_px) * 2.0 / max(res, vec2(1.0));
+	VERTEX = W;
 	NORMAL = nrm;
+	POSITION = c0 + vec4(off * c0.w, 0.0, 0.0);
 }
 
 void fragment() {
@@ -125,8 +120,7 @@ void fragment() {
 		if (gamma_add > 0.5) {
 			vec3 dl = texture(screen_tex, SCREEN_UV).rgb;
 			vec3 dg = to_gam(dl);
-			vec3 add = col * (vec3(1.0) - dg);
-			ALBEDO = max(to_lin(min(dg + add, vec3(1.0))) - dl, vec3(0.0));
+			ALBEDO = max(to_lin(min(dg + col, vec3(1.0))) - dl, vec3(0.0));
 		} else {
 			ALBEDO = to_lin(col);
 		}
