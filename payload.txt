@@ -58,6 +58,20 @@ var joints: Array = []
 var _cells_hash: Dictionary = {}
 var bloom_val: float = 0.0
 var bloom_thr: float = 0.60
+var grid_lift: float = 0.006
+var grid_bias: float = 0.002
+var rib_on: bool = true
+var rib_width: float = 1.6
+var rib_inner: float = 0.55
+var rib_dist: float = 60.0
+var rib_cap: int = 5000
+var _rib_mi: MeshInstance3D
+var _rib_im: ImmediateMesh
+var _rib_mat: StandardMaterial3D
+var _rib_cam: Vector3 = Vector3(1e9, 1e9, 1e9)
+var _rib_fwd: Vector3 = Vector3.ZERO
+var _rib_fov: float = -1.0
+var _rib_sig: String = ""
 var _col_hull_mi: MeshInstance3D
 var _col_hull_im: ImmediateMesh
 var _col_hull_mat: ShaderMaterial
@@ -99,7 +113,7 @@ var _ov_mi: MeshInstance3D
 var _ov_im: ImmediateMesh
 var _ov_mat: StandardMaterial3D
 var _grid_mi: MeshInstance3D
-var _grid_mat: StandardMaterial3D
+var _grid_mat: ShaderMaterial
 var _grid_sig: String = ""
 var _font: FontVariation
 var _ui: Control
@@ -170,7 +184,6 @@ func _ready() -> void:
 	add_child(cam)
 	cam.current = true
 
-	_grid_mat = _mk_add(true)
 	_grid_mi = MeshInstance3D.new()
 	_grid_mi.name = "Grid"
 	_grid_mi.material_override = _grid_mat
@@ -197,6 +210,23 @@ func _ready() -> void:
 	_ghost_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_ghost_mi.custom_aabb = AABB(Vector3(-400, -20, -400), Vector3(800, 60, 800))
 	add_child(_ghost_mi)
+
+	var gsh := Shader.new()
+	gsh.code = "shader_type spatial;\nrender_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, ambient_light_disabled, specular_disabled, world_vertex_coords;\nuniform float depth_bias = 0.002;\nvoid vertex() {\n\tPOSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(VERTEX, 1.0);\n\tPOSITION.z = max(0.0, POSITION.z - depth_bias * POSITION.w);\n}\nvoid fragment() {\n\tALBEDO = COLOR.rgb;\n\tALPHA = 1.0;\n}\n"
+	_grid_mat = ShaderMaterial.new()
+	_grid_mat.shader = gsh
+	_grid_mat.set_shader_parameter("depth_bias", grid_bias)
+	_grid_mi.material_override = _grid_mat
+
+	_rib_mat = _mk_add(true)
+	_rib_im = ImmediateMesh.new()
+	_rib_mi = MeshInstance3D.new()
+	_rib_mi.name = "EvenRibbon"
+	_rib_mi.mesh = _rib_im
+	_rib_mi.material_override = _rib_mat
+	_rib_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_rib_mi.custom_aabb = AABB(Vector3(-800, -40, -800), Vector3(1600, 120, 1600))
+	add_child(_rib_mi)
 
 	_col_hull_mat = ShaderMaterial.new()
 	_col_hull_mat.shader = preload("res://verf/hull.gdshader")
@@ -1359,7 +1389,7 @@ func _apply_view() -> void:
 		if mi != null:
 			mi.visible = mode_ix != 2
 		if ml != null:
-			ml.visible = mode_ix != 1
+			ml.visible = mode_ix != 1 and not rib_on
 		(n as VerfRoom).rebuild()
 	_push_hull()
 	if _grid_mi:
@@ -1577,7 +1607,9 @@ func _build_grid() -> void:
 		step = 25
 	hx = float(nx) * CELL
 	hz = float(nz) * CELL
-	var sig := "%.2f|%.2f|%.2f|%.2f|%d|%s|%.2f" % [cx, cz, hx, hz, step, Verf.pal, float(look["glow"])]
+	var sig := "%.2f|%.2f|%.2f|%.2f|%d|%s|%.2f|%.4f|%.4f" % [cx, cz, hx, hz, step, Verf.pal, float(look["glow"]), grid_lift, grid_bias]
+	if _grid_mat != null:
+		_grid_mat.set_shader_parameter("depth_bias", grid_bias)
 	if sig == _grid_sig and _grid_mi.mesh != null:
 		_grid_mi.visible = grid_on and not nav_on
 		return
@@ -1595,9 +1627,9 @@ func _build_grid() -> void:
 		var k := (0.34 if major else 0.16) * boost
 		var fx := clampf(1.0 - absf(tx - cx) / hx, 0.0, 1.0)
 		var colx := Color(c.r * k * fx, c.g * k * fx, c.b * k * fx, 1.0)
-		vp.append(Vector3(tx, 0.024, cz - hz))
+		vp.append(Vector3(tx, grid_lift, cz - hz))
 		vc.append(colx)
-		vp.append(Vector3(tx, 0.024, cz + hz))
+		vp.append(Vector3(tx, grid_lift, cz + hz))
 		vc.append(colx)
 	for j in range(-nz, nz + 1):
 		if j % step != 0 and j % 5 != 0:
@@ -1607,9 +1639,9 @@ func _build_grid() -> void:
 		var k2 := (0.34 if major2 else 0.16) * boost
 		var fz := clampf(1.0 - absf(tz - cz) / hz, 0.0, 1.0)
 		var colz := Color(c.r * k2 * fz, c.g * k2 * fz, c.b * k2 * fz, 1.0)
-		vp.append(Vector3(cx - hx, 0.024, tz))
+		vp.append(Vector3(cx - hx, grid_lift, tz))
 		vc.append(colz)
-		vp.append(Vector3(cx + hx, 0.024, tz))
+		vp.append(Vector3(cx + hx, grid_lift, tz))
 		vc.append(colz)
 	var ac := Color(c.r * 0.62, c.g * 0.62, c.b * 0.62, 1.0)
 	vp.append(Vector3(cx - hx, 0.028, cz))
@@ -1811,6 +1843,17 @@ func _look_slider(title: String, key: String, lo: float, hi: float, tip: String,
 		cur = float(hull[key])
 	elif kind == "bloom":
 		cur = bloom_val if key == "bloom" else bloom_thr
+	elif kind == "grid":
+		cur = grid_lift if key == "glift" else grid_bias
+	elif kind == "rib":
+		if key == "rw":
+			cur = rib_width
+		elif key == "ri":
+			cur = rib_inner
+		elif key == "rd":
+			cur = rib_dist
+		else:
+			cur = float(rib_cap)
 	var lab := _label(title + " · " + ("%.2f" % cur), 9, Color(0.72, 0.76, 0.84))
 	box.add_child(lab)
 	var s := HSlider.new()
@@ -1827,6 +1870,26 @@ func _look_slider(title: String, key: String, lo: float, hi: float, tip: String,
 
 func _on_look(v: float, key: String, lab: Label, title: String, kind: String) -> void:
 	lab.text = title + " · " + ("%.2f" % v)
+	if kind == "grid":
+		if key == "glift":
+			grid_lift = v
+		else:
+			grid_bias = v
+		_grid_sig = ""
+		_build_grid()
+		return
+	if kind == "rib":
+		if key == "rw":
+			rib_width = v
+		elif key == "ri":
+			rib_inner = v
+		elif key == "rd":
+			rib_dist = v
+		else:
+			rib_cap = int(v)
+		_rib_sig = ""
+		_draw_ribbon(true)
+		return
 	if kind == "bloom":
 		if key == "bloom":
 			bloom_val = clampf(v, 0.0, 1.5)
@@ -2051,6 +2114,15 @@ func _build_ui() -> void:
 	col.add_child(_look_slider("ПЛОТНОСТЬ", "shell", 0.25, 1.0, "Насыщенность панциря", "look"))
 	col.add_child(_look_slider("СТЕКЛО", "glass", 0.0, 1.0, "Иллюминаторы", "look"))
 	col.add_child(_look_slider("НЕОН", "neon", 0.2, 3.0, "Яркость ленты и светильников. Действует на все рёбра", "look"))
+	col.add_child(_label("СЕТКА И ЛЕНТА", 10, Color(0.62, 0.66, 0.75)))
+	col.add_child(_look_slider("ПОДЪЁМ СЕТКИ", "glift", 0.0, 0.08, "Высота сетки над палубой. Если плитка пропадает вблизи — подними", "grid"))
+	col.add_child(_look_slider("СДВИГ ГЛУБИНЫ", "gbias", 0.0, 0.02, "Сетка всегда чуть ближе камеры: не исчезает вблизи, но по-прежнему скрыта за стенами", "grid"))
+	_tg["rib"] = _button("РОВНАЯ ЛЕНТА · ВКЛ", _rib_toggle, "Своя лента редактора: ширина постоянна в пикселях и не зависит от угла обзора")
+	col.add_child(_tg["rib"])
+	col.add_child(_look_slider("ТОЛЩИНА ЛЕНТЫ", "rw", 0.4, 6.0, "Ширина в пикселях экрана, одинаковая на любом угле", "rib"))
+	col.add_child(_look_slider("ДЕТАЛИ ЛЕНТЫ", "ri", 0.0, 1.0, "Видимость внутренних рёбер относительно контура", "rib"))
+	col.add_child(_look_slider("ДАЛЬНОСТЬ ЛЕНТЫ", "rd", 8.0, 200.0, "Дальше этого расстояния рёбра не рисуются", "rib"))
+	col.add_child(_look_slider("ЛИМИТ РЁБЕР", "rc", 500.0, 20000.0, "Бюджет на кадр. Контур рисуется первым, детали — по остатку", "rib"))
 	col.add_child(_label("ОРЕОЛ · КАК В ИГРЕ", 10, Color(0.62, 0.66, 0.75)))
 	col.add_child(_look_slider("ОРЕОЛ", "bloom", 0.0, 1.5, "Постобработка свечения: рёбра начинают светиться вокруг себя, как в тестовом режиме игры", "bloom"))
 	col.add_child(_look_slider("ПОРОГ ОРЕОЛА", "thresh", 0.0, 1.5, "Ниже порога — светится только яркое. Выше — ореол берёт больше линий", "bloom"))
@@ -2640,3 +2712,122 @@ func _surf_counts() -> Array:
 			elif c == 3:
 				gt += 1
 	return [em, gl, gt]
+
+
+func _rib_toggle() -> void:
+	rib_on = not rib_on
+	var b: Button = _tg.get("rib", null)
+	if b != null:
+		b.text = "РОВНАЯ ЛЕНТА · " + ("ВКЛ" if rib_on else "ВЫКЛ")
+	_paint(b, rib_on)
+	_apply_view()
+	_rib_sig = ""
+	_draw_ribbon(true)
+	_toast("ровная лента " + ("вкл · ширина в пикселях" if rib_on else "выкл · лента комнаты"), 0)
+
+func _draw_ribbon(force: bool = false) -> void:
+	if _rib_im == null:
+		return
+	if not rib_on or cam == null:
+		if _rib_im.get_surface_count() > 0:
+			_rib_im.clear_surfaces()
+		_rib_mi.visible = false
+		return
+	_rib_mi.visible = true
+	var cp := cam.global_position
+	var cf := -cam.global_transform.basis.z
+	var cu := cam.global_transform.basis.y
+	var vh := maxf(get_viewport().get_visible_rect().size.y, 1.0)
+	var sig := "%d|%d|%.2f|%.2f|%.1f|%d|%s|%.2f" % [placed.size(), joints.size(), rib_width, rib_inner, rib_dist, rib_cap, Verf.pal, float(look["neon"])]
+	var dirty := force or sig != _rib_sig
+	if not dirty:
+		if cp.distance_to(_rib_cam) > 0.01:
+			dirty = true
+		elif cf.dot(_rib_fwd) < 0.999995:
+			dirty = true
+		elif absf(cam.fov - _rib_fov) > 0.01:
+			dirty = true
+	if not dirty:
+		return
+	_rib_sig = sig
+	_rib_cam = cp
+	_rib_fwd = cf
+	_rib_fov = cam.fov
+	var focal := vh / (2.0 * tan(deg_to_rad(cam.fov) * 0.5))
+	var lc := Verf.scaled(Verf.CORE.lerp(Verf.HOT, 0.35), clampf(float(look["neon"]), 0.0, 4.0))
+	var cue := clampf(float(look["cue"]), 0.0, 1.0)
+	var span := maxf(2.0, float(look.get("fog", 17.0)))
+	var lift := 0.004
+	var budget := maxi(200, rib_cap)
+	var used := 0
+	_rib_im.clear_surfaces()
+	_rib_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for pass_i in 2:
+		for p in placed:
+			var n: Node = p["node"]
+			if not is_instance_valid(n):
+				continue
+			var xf: Transform3D = (n as Node3D).transform
+			var ea: PackedVector3Array = n.get("_ea")
+			var eb: PackedVector3Array = n.get("_eb")
+			var en: PackedVector3Array = n.get("_en")
+			var es: PackedByteArray = n.get("_es")
+			var cnt := mini(ea.size(), mini(eb.size(), en.size()))
+			for i in cnt:
+				if used >= budget:
+					break
+				var strong: bool = i < es.size() and es[i] != 0
+				if pass_i == 0 and not strong:
+					continue
+				if pass_i == 1 and strong:
+					continue
+				var A := xf * ea[i]
+				var B := xf * eb[i]
+				var mid := (A + B) * 0.5
+				var to_cam := cp - mid
+				if to_cam.length() > rib_dist:
+					continue
+				var dv := B - A
+				var dl := dv.length()
+				if dl < 1e-7:
+					continue
+				var d := dv / dl
+				var lat := d.cross(to_cam)
+				if lat.length() < 1e-5:
+					lat = d.cross(cu)
+				if lat.length() < 1e-5:
+					lat = d.cross(cf)
+				if lat.length() < 1e-5:
+					continue
+				lat = lat.normalized()
+				var nn := (xf.basis * en[i]).normalized()
+				if nn.dot(to_cam) < 0.0:
+					nn = -nn
+				var za := maxf((A - cp).dot(cf), 0.15)
+				var zb := maxf((B - cp).dot(cf), 0.15)
+				var unit := rib_width * 0.5 / focal
+				var ha := clampf(unit * za, 0.0002, 0.12)
+				var hb := clampf(unit * zb, 0.0002, 0.12)
+				var ca := A + nn * lift
+				var cb := B + nn * lift
+				var la := lat * ha
+				var lb := lat * hb
+				var fade := 1.0 - cue * 0.8 * clampf(((za + zb) * 0.5) / span, 0.0, 1.0)
+				var al := fade if strong else fade * rib_inner
+				var col := Color(lc.r, lc.g, lc.b, clampf(al, 0.0, 1.0))
+				_rib_im.surface_set_color(col)
+				var v0 := ca - la
+				var v1 := ca + la
+				var v2 := cb + lb
+				var v3 := cb - lb
+				_rib_im.surface_add_vertex(v0)
+				_rib_im.surface_add_vertex(v1)
+				_rib_im.surface_add_vertex(v2)
+				_rib_im.surface_add_vertex(v0)
+				_rib_im.surface_add_vertex(v2)
+				_rib_im.surface_add_vertex(v3)
+				used += 1
+		if used >= budget:
+			break
+	_rib_im.surface_end()
+
