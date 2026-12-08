@@ -304,6 +304,7 @@ func _process(delta: float) -> void:
 	if not nav_on:
 		_update_ghost()
 	_redraw()
+	_draw_ribbon()
 	_hud_tick()
 	_toast_tick(delta)
 
@@ -2753,11 +2754,12 @@ func _draw_ribbon(force: bool = false) -> void:
 	_rib_cam = cp
 	_rib_fwd = cf
 	_rib_fov = cam.fov
+	var ss := clampf(float(Verf.P.get("ss", 1.0)), 0.5, 3.0)
 	var focal := vh / (2.0 * tan(deg_to_rad(cam.fov) * 0.5))
-	var lc := Verf.scaled(Verf.CORE.lerp(Verf.HOT, 0.35), clampf(float(look["neon"]), 0.0, 4.0))
+	var lc := Verf.scaled(Verf.CORE.lerp(Verf.HOT, 0.35), clampf(float(look["neon"]), 0.0, 4.0) * 1.7)
 	var cue := clampf(float(look["cue"]), 0.0, 1.0)
 	var span := maxf(2.0, float(look.get("fog", 17.0)))
-	var lift := 0.004
+	var lift := 0.02
 	var budget := maxi(200, rib_cap)
 	var used := 0
 	_rib_im.clear_surfaces()
@@ -2805,7 +2807,7 @@ func _draw_ribbon(force: bool = false) -> void:
 					nn = -nn
 				var za := maxf((A - cp).dot(cf), 0.15)
 				var zb := maxf((B - cp).dot(cf), 0.15)
-				var unit := rib_width * 0.5 / focal
+				var unit := rib_width * ss * 0.5 / focal
 				var ha := clampf(unit * za, 0.0002, 0.12)
 				var hb := clampf(unit * zb, 0.0002, 0.12)
 				var ca := A + nn * lift
@@ -2813,7 +2815,7 @@ func _draw_ribbon(force: bool = false) -> void:
 				var la := lat * ha
 				var lb := lat * hb
 				var fade := 1.0 - cue * 0.8 * clampf(((za + zb) * 0.5) / span, 0.0, 1.0)
-				var al := fade if strong else fade * rib_inner
+				var al := clampf(fade, 0.55, 1.0) if strong else fade * rib_inner
 				var col := Color(lc.r, lc.g, lc.b, clampf(al, 0.0, 1.0))
 				_rib_im.surface_set_color(col)
 				var v0 := ca - la
