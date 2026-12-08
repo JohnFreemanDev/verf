@@ -56,6 +56,8 @@ var snap_gap: float = 0.6
 var collars_on: bool = true
 var joints: Array = []
 var _cells_hash: Dictionary = {}
+var bloom_val: float = 0.0
+var bloom_thr: float = 0.60
 var _col_hull_mi: MeshInstance3D
 var _col_hull_im: ImmediateMesh
 var _col_hull_mat: ShaderMaterial
@@ -247,6 +249,10 @@ func _process(delta: float) -> void:
 		return
 	Verf.set_viewport(get_viewport().get_visible_rect().size)
 	_mouse = get_viewport().get_mouse_position()
+	if Verf.env != null and is_instance_valid(Verf.env):
+		var want_glow := bloom_val > 0.001
+		if Verf.env.glow_enabled != want_glow or absf(Verf.env.glow_intensity - bloom_val) > 0.001:
+			_apply_bloom()
 	if nav_on:
 		_nav_step(delta)
 	else:
@@ -1339,6 +1345,8 @@ func _apply_look() -> void:
 		if is_instance_valid(n):
 			(n as VerfRoom).rebuild()
 	_push_hull()
+	_push_neon()
+	_apply_bloom()
 
 func _apply_view() -> void:
 	Verf.P["inner"] = 1.0 if mode_ix == 2 else float(look["inner"])
@@ -1370,6 +1378,8 @@ func _restyle_all() -> void:
 	_build_overlay()
 	_build_collars()
 	_push_hull()
+	_push_neon()
+	_apply_bloom()
 
 func _look_gen() -> void:
 	for k in LOOK_KEYS:
@@ -1799,6 +1809,8 @@ func _look_slider(title: String, key: String, lo: float, hi: float, tip: String,
 		cur = float(look[key])
 	elif kind == "hull":
 		cur = float(hull[key])
+	elif kind == "bloom":
+		cur = bloom_val if key == "bloom" else bloom_thr
 	var lab := _label(title + " · " + ("%.2f" % cur), 9, Color(0.72, 0.76, 0.84))
 	box.add_child(lab)
 	var s := HSlider.new()
@@ -1815,6 +1827,13 @@ func _look_slider(title: String, key: String, lo: float, hi: float, tip: String,
 
 func _on_look(v: float, key: String, lab: Label, title: String, kind: String) -> void:
 	lab.text = title + " · " + ("%.2f" % v)
+	if kind == "bloom":
+		if key == "bloom":
+			bloom_val = clampf(v, 0.0, 1.5)
+		else:
+			bloom_thr = clampf(v, 0.0, 1.5)
+		_apply_bloom()
+		return
 	if kind == "gap":
 		snap_gap = v
 		snap_ix = -1
@@ -2031,7 +2050,13 @@ func _build_ui() -> void:
 	col.add_child(_look_slider("ДЕТАЛИ", "inner", 0.0, 1.0, "Яркость внутренних рёбер", "look"))
 	col.add_child(_look_slider("ПЛОТНОСТЬ", "shell", 0.25, 1.0, "Насыщенность панциря", "look"))
 	col.add_child(_look_slider("СТЕКЛО", "glass", 0.0, 1.0, "Иллюминаторы", "look"))
-	col.add_child(_look_slider("НЕОН", "neon", 0.2, 3.0, "Светильники и энергополе", "look"))
+	col.add_child(_look_slider("НЕОН", "neon", 0.2, 3.0, "Яркость ленты и светильников. Действует на все рёбра", "look"))
+	col.add_child(_label("ОРЕОЛ · КАК В ИГРЕ", 10, Color(0.62, 0.66, 0.75)))
+	col.add_child(_look_slider("ОРЕОЛ", "bloom", 0.0, 1.5, "Постобработка свечения: рёбра начинают светиться вокруг себя, как в тестовом режиме игры", "bloom"))
+	col.add_child(_look_slider("ПОРОГ ОРЕОЛА", "thresh", 0.0, 1.5, "Ниже порога — светится только яркое. Выше — ореол берёт больше линий", "bloom"))
+	_tg["surfaces"] = _label("поверхности: —", 9, Color(0.62, 0.66, 0.75))
+	_tg["surfaces"].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(_tg["surfaces"])
 
 	col.add_child(_label("ПРОСМОТР · M", 10, Color(0.62, 0.66, 0.75)))
 	_mode_row = HBoxContainer.new()
@@ -2203,6 +2228,11 @@ func _refresh() -> void:
 		placed.size(), room_cells.size(), free_ports,
 		String(MODE_NAMES[mode_ix]), "вкл" if grid_on else "выкл", "вкл" if cells_on else "выкл"]
 	_stat.text += "\nгамма %.2f · тон %.2f · подъём %.2f" % [float(hull["gamma_out"]), float(hull["tone_gain"]), float(hull["tone_lift"])]
+	var sl: Label = _tg.get("surfaces", null)
+	if sl != null:
+		var sc := _surf_counts()
+		sl.text = "поверхности · свет %d · стекло %d · поле %d%s" % [sc[0], sc[1], sc[2],
+			"" if (sc[0] + sc[1] + sc[2]) > 0 else "  ← СТЕКЛО и НЕОН на светильники влиять не могут: таких граней нет"]
 	if not _carry.is_empty():
 		_stat.text += "\nнесу " + String(_carry["seed"]) + " · Q — вернуть"
 	elif detach_arm:
@@ -2567,3 +2597,46 @@ func _docks(p: Dictionary) -> Array:
 	var d := _dock_points(p)
 	p["docks"] = d
 	return d
+
+
+func _apply_bloom() -> void:
+	Verf.P["bloom"] = bloom_val
+	Verf.P["thresh"] = bloom_thr
+	var e := Verf.env
+	if e == null or not is_instance_valid(e):
+		return
+	e.glow_enabled = bloom_val > 0.001
+	e.glow_intensity = bloom_val
+	e.glow_bloom = 0.0
+	e.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	e.glow_hdr_threshold = bloom_thr
+	e.glow_hdr_scale = 1.0
+
+func _push_neon() -> void:
+	var ne := clampf(float(look["neon"]), 0.0, 4.0)
+	var gl := clampf(float(look["glow"]), 0.0, 2.0)
+	for p in placed:
+		var n: Node = p["node"]
+		if not is_instance_valid(n):
+			continue
+		var mg: ShaderMaterial = n.get("_mat_gpu")
+		if mg != null:
+			mg.set_shader_parameter("glow_amount", gl * ne)
+
+func _surf_counts() -> Array:
+	var em := 0
+	var gl := 0
+	var gt := 0
+	for p in placed:
+		var n: Node = p["node"]
+		if not is_instance_valid(n):
+			continue
+		var sc: PackedByteArray = n.get("_surf_class")
+		for c in sc:
+			if c == 1:
+				em += 1
+			elif c == 2:
+				gl += 1
+			elif c == 3:
+				gt += 1
+	return [em, gl, gt]
