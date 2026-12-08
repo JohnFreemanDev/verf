@@ -62,7 +62,7 @@ void vertex() {
 	float fl = length(fwd);
 	if (fl > 1e-6) { fwd = fwd / fl; } else { fwd = vec3(0.0, 0.0, 1.0); }
 
-	vec3 pv = cross(d, nrm);
+	vec3 pv = cross(d, fwd);
 	float pl = length(pv);
 	if (pl < 1e-5) { pv = cross(d, vec3(0.0, 1.0, 0.0)); pl = length(pv); }
 	if (pl < 1e-5) { pv = cross(d, vec3(1.0, 0.0, 0.0)); pl = length(pv); }
@@ -96,10 +96,7 @@ void vertex() {
 	float dL = length(dr);
 	if (dL > 1e-4) { dr = dr / dL; } else { dr = vec2(1.0, 0.0); }
 	float den = abs(dot(sd, vec2(-dr.y, dr.x)));
-	float lz = abs(dot(pv, fwd));
-	float kcap = 1.0;
-	if (lz > 1e-3) { kcap = 0.012 / lz; }
-	float hw = clamp(min(quad_px / max(den, 1e-3), kcap), 0.00005, 0.06);
+	float hw = clamp(quad_px / max(den, 1e-3), 0.00005, 0.25);
 	if (debug_flat > 0.5) { hw = 0.02; }
 
 	v_real_px = hw * den;
@@ -111,7 +108,7 @@ void vertex() {
 	if (kind > 0.5) { v_halo = glow_amount * 0.30; }
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
 
-	VERTEX = P + pv * (side * hw) + nrm * 0.006;
+	VERTEX = P + pv * (side * hw) + nrm * (0.004 + hw * 0.9);
 	NORMAL = nrm;
 }
 
@@ -128,7 +125,8 @@ void fragment() {
 		if (gamma_add > 0.5) {
 			vec3 dl = texture(screen_tex, SCREEN_UV).rgb;
 			vec3 dg = to_gam(dl);
-			ALBEDO = max(to_lin(dg + col) - dl, vec3(0.0));
+			vec3 add = col * (vec3(1.0) - dg);
+			ALBEDO = max(to_lin(min(dg + add, vec3(1.0))) - dl, vec3(0.0));
 		} else {
 			ALBEDO = to_lin(col);
 		}
