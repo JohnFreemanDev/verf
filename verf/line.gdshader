@@ -1,4 +1,4 @@
-// verf line v80 · floor ridge ribbons restored (in-plane, px width, graze fade), detail grid procedural
+// verf line v84 · ridges on real geometry, clip-space exact px width, adaptive graze depth pull
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -21,14 +21,12 @@ uniform float width_scale = 1.0;
 uniform float gain = 1.0;
 uniform float col_ceil = 0.35;
 uniform float depth_pull = 0.02;
-uniform float depth_graze = 0.03;
-uniform float hw_cap = 0.05;
+uniform float depth_graze = 0.04;
 uniform float debug_view = 0.0;
 
 varying float v_side;
 varying float v_core_px;
 varying float v_real_px;
-varying float v_hw;
 varying float v_a;
 varying float v_halo;
 varying vec3 v_cc;
@@ -72,9 +70,6 @@ void vertex() {
 	float kind = mag > 0.75 ? 1.0 : 0.0;
 
 	vec3 d = unit_or(TANGENT.xyz, vec3(1.0, 0.0, 0.0));
-	vec3 up = vec3(0.0, 1.0, 0.0);
-	vec3 right = vec3(1.0, 0.0, 0.0);
-	vec3 pv = unit_or(cross(d, nrm), unit_or(cross(d, up), right));
 
 	vec3 W = P + nrm * lift_base;
 	vec3 to_cam = W - CAMERA_POSITION_WORLD;
@@ -86,22 +81,17 @@ void vertex() {
 	vec4 vv = VIEW_MATRIX * vec4(W, 1.0);
 	float z = max(-vv.z, 0.15);
 
-	vec3 dperp = d - f * dot(d, f);
-	float dpl = length(dperp);
-	vec3 ns;
-	if (dpl > 1e-4) {
-		ns = cross(f, dperp / dpl);
-	} else {
-		ns = unit_or(cross(f, up), unit_or(cross(f, right), right));
-	}
-
-	float focal = max(res.y, 1.0) * 0.5 * abs(PROJECTION_MATRIX[1][1]);
-
-	bool floor_lvl = (P.y < 0.06 && abs(d.y) < 0.1);
-	vec3 dir;
-	float den;
-	float fade = 1.0;
-	float hw;
+	mat4 VP = PROJECTION_MATRIX * VIEW_MATRIX;
+	vec4 c0 = VP * vec4(W, 1.0);
+	vec4 c1 = VP * vec4(W + d * 0.05, 1.0);
+	float w0 = max(c0.w, 1e-5);
+	float w1 = max(c1.w, 1e-5);
+	vec2 q0 = c0.xy / w0 * res * 0.5;
+	vec2 q1 = c1.xy / w1 * res * 0.5;
+	vec2 dir2 = q1 - q0;
+	float dL = length(dir2);
+	if (dL > 1e-3) { dir2 = dir2 / dL; } else { dir2 = vec2(1.0, 0.0); }
+	vec2 per = vec2(-dir2.y, dir2.x);
 
 	float span = max(fog_span, 1.0);
 	float dep = clamp(z / 18.0, 0.0, 1.0);
@@ -111,42 +101,26 @@ void vertex() {
 	float gk = 1.2;
 	float core_px = max(wB * 0.5, min_core_px);
 	float quad_px = max(wB * (1.0 + glow_amount * gk) * 0.5 + 0.75, core_px + 0.9);
+	if (debug_flat > 0.5) { core_px = 2.0; quad_px = 3.0; }
 
-	if (floor_lvl && kind < 0.5) {
-		dir = ns;
-		den = focal / r;
-		hw = 0.0;
-		fade = 0.0;
-	} else if (floor_lvl) {
-		dir = pv;
-		float cp = abs(dot(pv, ns));
-		den = (focal / r) * max(cp, 0.35);
-		hw = min(quad_px / den, hw_cap);
-		fade = smoothstep(0.10, 0.35, cp);
-	} else {
-		dir = ns;
-		den = (focal / r) * max(dot(dir, ns), 0.05);
-		hw = quad_px / den;
-	}
-	if (debug_flat > 0.5) { hw = 0.02; }
-
-	v_real_px = max(hw * den, 1e-3);
-	v_hw = hw;
-	v_core_px = min(core_px, v_real_px * 0.8);
+	v_real_px = quad_px;
+	v_core_px = core_px;
 	v_side = side;
 	v_cc = mix(core_col, hot_col, (1.0 - dep) * 0.4);
-	v_a = (1.0 - cue * 0.6 * clamp(z / span, 0.0, 1.0)) * fade;
+	v_a = 1.0 - cue * 0.6 * clamp(z / span, 0.0, 1.0);
 	v_halo = glow_amount * 0.04;
 	if (kind > 0.5) { v_halo = glow_amount * 0.10; }
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
 
-	VERTEX = W + dir * (side * hw);
+	vec2 off = per * (side * quad_px) * 2.0 / max(res, vec2(1.0));
+	VERTEX = W;
 	NORMAL = nrm;
+	POSITION = c0 + vec4(off * c0.w, 0.0, 0.0);
 }
 
 void fragment() {
 	if (debug_view > 0.5) {
-		float val = (debug_view < 1.5) ? clamp(v_real_px / 8.0, 0.0, 1.0) : clamp(v_hw / 0.1, 0.0, 1.0);
+		float val = clamp(v_real_px / 8.0, 0.0, 1.0);
 		ALBEDO = vec3(val);
 		ALPHA = 1.0;
 	} else if (debug_flat > 0.5) {

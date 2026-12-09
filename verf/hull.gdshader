@@ -1,4 +1,4 @@
-// verf hull v12 · bold procedural ribs + subtle panel insets
+// verf hull v19 · only fine tile texture (0.1, six per cell); ridges are geometry ribbons again
 shader_type spatial;
 render_mode unshaded, cull_disabled, specular_disabled, ambient_light_disabled, shadows_disabled, world_vertex_coords;
 
@@ -12,14 +12,10 @@ uniform float fog_span = 18.0;
 uniform float tone_gain = 1.0;
 uniform float tone_lift = 0.0;
 uniform float gamma_out = 1.0;
-uniform float grid_on = 1.0;
-uniform float grid_step = 0.6;
-uniform float grid_px = 2.6;
-uniform float grid_gain = 1.4;
-uniform float panel_on = 1.0;
-uniform float panel_half = 0.44;
-uniform float panel_px = 1.2;
-uniform float panel_gain = 0.6;
+uniform float tex_on = 1.0;
+uniform float tex_step = 0.1;
+uniform float tex_px = 1.0;
+uniform float tex_gain = 0.5;
 
 varying vec3 v_nw;
 varying vec3 v_pw;
@@ -60,22 +56,13 @@ void fragment() {
 	vec3 col = mix(bg_col, core_col, tone * (0.45 + 0.55 * shell));
 	col += glow_col * ((0.03 + 0.24 * fr) * glow_amount * fog);
 
-	if (grid_on > 0.5 && v_nw.y > 0.9 && v_pw.y < 0.06) {
-		vec2 g = v_pw.xz / max(grid_step, 0.01);
+	if (tex_on > 0.5 && v_nw.y > 0.9 && v_pw.y < 0.06) {
+		vec2 g = v_pw.xz / max(tex_step, 0.01);
 		vec2 fw = max(fwidth(g), vec2(1e-5));
-		vec2 gr = abs(fract(g - 0.5) - 0.5) / fw;
-		float rib = 1.0 - min(min(gr.x, gr.y) / max(grid_px, 0.1), 1.0);
-		vec3 gc = core_col * grid_gain * fog;
-		col = mix(col, gc, rib);
-		col += gc * rib * 0.35;
-		if (panel_on > 0.5) {
-			vec2 lc = fract(g) - 0.5;
-			float boxd = max(abs(lc.x), abs(lc.y));
-			float pw = max(fw.x, fw.y);
-			float panel = 1.0 - min(abs(boxd - panel_half) / pw / max(panel_px, 0.1), 1.0);
-			vec3 pc = core_col * panel_gain * fog;
-			col = mix(col, pc, panel * 0.8);
-		}
+		float gfade = 1.0 - smoothstep(0.25, 0.7, max(fw.x, fw.y));
+		vec2 gr = abs(fract(g) - 0.5) / fw;
+		float tex = (1.0 - min(min(gr.x, gr.y) / max(tex_px, 0.1), 1.0)) * gfade;
+		col = mix(col, core_col * tex_gain * fog, tex * 0.7);
 	}
 
 	col = pow(max(col, vec3(0.0)), vec3(max(gamma_out, 0.05)));
