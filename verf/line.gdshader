@@ -1,4 +1,4 @@
-// verf line v56 · in-plane ribbon, analytic transverse scale, soft limit
+// verf line v57 · in-plane→screen blend, exact px width, surface-safe lift
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -20,8 +20,8 @@ uniform float min_core_px = 1.0;
 uniform float width_scale = 2.0;
 uniform float gain = 1.0;
 uniform float col_ceil = 0.70;
-uniform float hw_soft = 0.06;
-uniform float den_floor = 0.5;
+uniform float blend_lo = 0.12;
+uniform float blend_hi = 0.45;
 
 varying float v_side;
 varying float v_core_px;
@@ -86,8 +86,15 @@ void vertex() {
 	} else {
 		ns = unit_or(cross(f, up), unit_or(cross(f, right), right));
 	}
+
+	float c = dot(pv, ns);
+	float ac = abs(c);
+	vec3 pv_s = pv * (c >= 0.0 ? 1.0 : -1.0);
+	float t = 1.0 - smoothstep(blend_lo, blend_hi, ac);
+	vec3 dir = unit_or(mix(pv_s, ns, t), ns);
+
 	float focal = max(res.y, 1.0) * 0.5 * abs(PROJECTION_MATRIX[1][1]);
-	float den = max((focal / z) * abs(dot(pv, ns)), den_floor);
+	float den = (focal / z) * max(dot(dir, ns), 0.05);
 
 	float span = max(fog_span, 1.0);
 	float dep = clamp(z / 18.0, 0.0, 1.0);
@@ -101,9 +108,9 @@ void vertex() {
 	float core_px = max(wB * 0.5, min_core_px);
 	float quad_px = max(wB * (1.0 + glow_amount * gk) * 0.5 + 0.75, core_px + 0.9);
 
-	float hw_raw = quad_px / den;
-	float hw = hw_raw * hw_soft / (hw_soft + hw_raw);
+	float hw = quad_px / den;
 	if (debug_flat > 0.5) { hw = 0.02; }
+	float lift = lift_base + hw * abs(dot(dir, nrm));
 
 	v_real_px = max(hw * den, 1e-3);
 	v_core_px = min(core_px, v_real_px * 0.8);
@@ -114,7 +121,7 @@ void vertex() {
 	if (kind > 0.5) { v_halo = glow_amount * 0.20; }
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
 
-	VERTEX = W + pv * (side * hw);
+	VERTEX = P + nrm * lift + dir * (side * hw);
 	NORMAL = nrm;
 }
 
