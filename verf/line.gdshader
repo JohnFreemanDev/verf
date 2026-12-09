@@ -1,9 +1,7 @@
-// verf line v64 · always camera-facing, exact px, no azimuth gates
+// verf line v71 · alpha composite (no additive blowout), GPU-only via guard
 shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
+render_mode unshaded, depth_draw_never, cull_disabled, world_vertex_coords;
 
-uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
-uniform float gamma_add = 1.0;
 uniform vec2 res = vec2(2560.0, 1440.0);
 uniform float width_px = 3.2;
 uniform float detail_k = 0.63;
@@ -21,7 +19,6 @@ uniform float width_scale = 1.0;
 uniform float gain = 1.0;
 uniform float col_ceil = 0.50;
 uniform float depth_pull = 0.002;
-uniform float hw_cap = 0.02;
 
 varying float v_side;
 varying float v_core_px;
@@ -30,24 +27,10 @@ varying float v_a;
 varying float v_halo;
 varying vec3 v_cc;
 
-float ch2l(float x) {
-	float lo = x / 12.92;
-	float hi = pow(max(x + 0.055, 0.0) / 1.055, 2.4);
-	return mix(lo, hi, step(0.04045, x));
-}
-
-float l2ch(float x) {
-	float lo = x * 12.92;
-	float hi = 1.055 * pow(max(x, 0.0), 1.0 / 2.4) - 0.055;
-	return mix(lo, hi, step(0.0031308, x));
-}
-
 vec3 to_lin(vec3 c) {
-	return vec3(ch2l(c.r), ch2l(c.g), ch2l(c.b));
-}
-
-vec3 to_gam(vec3 c) {
-	return vec3(l2ch(c.r), l2ch(c.g), l2ch(c.b));
+	vec3 lo = c / 12.92;
+	vec3 hi = pow(max(c + 0.055, 0.0) / 1.055, vec3(2.4));
+	return mix(lo, hi, step(vec3(0.04045), c));
 }
 
 vec3 unit_or(vec3 v, vec3 fb) {
@@ -76,7 +59,7 @@ void vertex() {
 	vec3 to_cam = W - CAMERA_POSITION_WORLD;
 	float r = max(length(to_cam), 0.15);
 	vec3 f = unit_or(to_cam, vec3(0.0, 0.0, 1.0));
-	W -= f * (r * depth_pull);
+	W -= f * (r * depth_pull + lift_base * 2.0);
 
 	vec4 vv = VIEW_MATRIX * vec4(W, 1.0);
 	float z = max(-vv.z, 0.15);
@@ -97,15 +80,13 @@ void vertex() {
 	float span = max(fog_span, 1.0);
 	float dep = clamp(z / 18.0, 0.0, 1.0);
 	float taper = 0.94 - 0.10 * dep;
-	if (kind > 0.5) { taper = 1.10 - 0.14 * dep; }
-	float k = detail_k;
-	if (kind > 0.5) { k = 1.0; }
+	float k = 0.8;
 	float wB = width_px * k * taper * width_scale;
 	float gk = 1.2;
 	float core_px = max(wB * 0.5, min_core_px);
 	float quad_px = max(wB * (1.0 + glow_amount * gk) * 0.5 + 0.75, core_px + 0.9);
 
-	float hw = min(quad_px / den, hw_cap);
+	float hw = quad_px / den;
 	if (debug_flat > 0.5) { hw = 0.02; }
 
 	v_real_px = max(hw * den, 1e-3);
@@ -117,7 +98,7 @@ void vertex() {
 	if (kind > 0.5) { v_halo = glow_amount * 0.10; }
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
 
-	VERTEX = P + nrm * lift_base + dir * (side * hw);
+	VERTEX = W + dir * (side * hw);
 	NORMAL = nrm;
 }
 
@@ -130,15 +111,10 @@ void fragment() {
 		float aa = max(fwidth(s_px), 0.35);
 		float cov = clamp((v_core_px + aa * 0.5 - s_px) / aa, 0.0, 1.0);
 		float h = pow(clamp(1.0 - abs(v_side), 0.0, 1.0), 2.0) * (1.0 - cov);
-		vec3 col = v_cc * (cov * v_a) + glow_col * (h * v_halo * v_a);
+		float a = clamp(cov * v_a + h * v_halo * v_a, 0.0, 1.0);
+		vec3 col = mix(v_cc, glow_col, clamp(h * v_halo * 2.0, 0.0, 1.0));
 		col = min(col * gain, vec3(col_ceil));
-		if (gamma_add > 0.5) {
-			vec3 dl = texture(screen_tex, SCREEN_UV).rgb;
-			vec3 dg = to_gam(dl);
-			ALBEDO = max(to_lin(min(dg + col, vec3(1.0))) - dl, vec3(0.0));
-		} else {
-			ALBEDO = to_lin(col);
-		}
-		ALPHA = 1.0;
+		ALBEDO = to_lin(col);
+		ALPHA = a;
 	}
 }
