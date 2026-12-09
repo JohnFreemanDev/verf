@@ -1,4 +1,4 @@
-// verf line v102 · screen-true core metric via fwidth(v_side); geometry/depth unchanged from v101
+// verf line v111 · clamp fwidth(v_side) around 1/quad_px (kills periodic holes), in-plane + 2mm gap
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -15,15 +15,16 @@ uniform vec3 core_col = vec3(1.0, 0.188, 0.275);
 uniform vec3 hot_col = vec3(1.0, 0.886, 0.902);
 uniform vec3 glow_col = vec3(1.0, 0.0, 0.2);
 uniform float debug_flat = 0.0;
-uniform float lift_base = 0.006;
-uniform float min_core_px = 1.0;
+uniform float lift_base = 0.002;
+uniform float min_core_px = 1.5;
 uniform float width_scale = 1.0;
 uniform float gain = 1.0;
-uniform float col_ceil = 0.40;
-uniform float depth_pull = 0.002;
+uniform float col_ceil = 0.50;
+uniform float aa_px = 1.0;
 
 varying float v_side;
 varying float v_core_px;
+varying float v_quad_px;
 varying float v_a;
 varying float v_halo;
 varying vec3 v_cc;
@@ -69,12 +70,12 @@ void vertex() {
 	vec3 d = unit_or(TANGENT.xyz, vec3(1.0, 0.0, 0.0));
 	vec3 up = vec3(0.0, 1.0, 0.0);
 	vec3 right = vec3(1.0, 0.0, 0.0);
+	vec3 pv = unit_or(cross(d, nrm), unit_or(cross(d, up), right));
 
 	vec3 W = P + nrm * lift_base;
 	vec3 to_cam = W - CAMERA_POSITION_WORLD;
 	float r = max(length(to_cam), 0.15);
 	vec3 f = unit_or(to_cam, vec3(0.0, 0.0, 1.0));
-	W -= f * (r * depth_pull + lift_base);
 
 	vec4 vv = VIEW_MATRIX * vec4(W, 1.0);
 	float z = max(-vv.z, 0.15);
@@ -82,34 +83,32 @@ void vertex() {
 	vec3 dperp = d - f * dot(d, f);
 	float dpl = length(dperp);
 	vec3 ns;
-	if (dpl > 1e-4) {
-		ns = cross(f, dperp / dpl);
-	} else {
-		ns = unit_or(cross(f, up), unit_or(cross(f, right), right));
-	}
-	vec3 dir = ns;
+	if (dpl > 1e-4) { ns = cross(f, dperp / dpl); }
+	else { ns = unit_or(cross(f, up), unit_or(cross(f, right), right)); }
+
+	float cp = abs(dot(pv, ns));
+	vec3 dir = pv;
 
 	float focal = max(res.y, 1.0) * 0.5 * abs(PROJECTION_MATRIX[1][1]);
-	float den = (focal / r) * max(dot(dir, ns), 0.05);
+	float den = (focal / r) * max(cp, 0.35);
 
 	float span = max(fog_span, 1.0);
 	float dep = clamp(z / 18.0, 0.0, 1.0);
-	float taper = 0.94 - 0.10 * dep;
-	if (kind > 0.5) { taper = 1.10 - 0.14 * dep; }
-	float k = detail_k;
-	if (kind > 0.5) { k = 1.0; }
+	float taper = (kind > 0.5) ? (1.10 - 0.14 * dep) : (0.94 - 0.10 * dep);
+	float k = (kind > 0.5) ? 1.0 : detail_k;
 	float wB = width_px * k * taper * width_scale;
-	float gk = 1.2;
 	float core_px = max(wB * 0.5, min_core_px);
-	float quad_px = max(wB * (1.0 + glow_amount * gk) * 0.5 + 0.75, core_px + 0.9);
+	float quad_px = max(wB * (1.0 + glow_amount * 1.2) * 0.5 + 0.75, core_px + 0.9);
 
 	float hw = quad_px / den;
 	if (debug_flat > 0.5) { hw = 0.02; }
+	float fade = smoothstep(0.10, 0.35, cp);
 
 	v_core_px = core_px;
+	v_quad_px = quad_px;
 	v_side = side;
 	v_cc = mix(core_col, hot_col, (1.0 - dep) * 0.4);
-	v_a = 1.0 - cue * 0.6 * clamp(z / span, 0.0, 1.0);
+	v_a = (1.0 - cue * 0.6 * clamp(z / span, 0.0, 1.0)) * fade;
 	v_halo = glow_amount * 0.04;
 	if (kind > 0.5) { v_halo = glow_amount * 0.10; }
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
@@ -124,9 +123,10 @@ void fragment() {
 		ALPHA = 1.0;
 	} else {
 		float vs = abs(v_side);
-		float aa = max(fwidth(vs), 1e-4);
-		float core_vs = v_core_px * aa;
-		float cov = clamp((core_vs + aa * 0.5 - vs) / aa, 0.0, 1.0);
+		float expect = 1.0 / max(v_quad_px, 1e-3);
+		float dv = clamp(fwidth(vs), expect * 0.5, expect * 2.0);
+		float s_px = vs / dv;
+		float cov = 1.0 - smoothstep(v_core_px - aa_px * 0.5, v_core_px + aa_px * 0.5, s_px);
 		float h = pow(clamp(1.0 - vs, 0.0, 1.0), 2.0) * (1.0 - cov);
 		vec3 col = v_cc * (cov * v_a) + glow_col * (h * v_halo * v_a);
 		col = min(col * gain, vec3(col_ceil));
