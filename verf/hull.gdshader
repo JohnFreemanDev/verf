@@ -1,10 +1,11 @@
-// verf hull v26 · glow only the raised ridge strip between cells (one line on the ridge, no side doubles)
+// verf hull v36 · ridge strip only (cool core color back); grid returns to stable ribbons
 shader_type spatial;
 render_mode unshaded, cull_disabled, specular_disabled, ambient_light_disabled, shadows_disabled, world_vertex_coords;
 
 uniform vec3 core_col = vec3(1.0, 0.188, 0.275);
 uniform vec3 bg_col = vec3(0.027, 0.008, 0.035);
 uniform vec3 glow_col = vec3(1.0, 0.0, 0.2);
+uniform vec3 hot_col = vec3(1.0, 0.886, 0.902);
 uniform float glow_amount = 0.68;
 uniform float shell = 0.8;
 uniform float cue = 0.52;
@@ -15,8 +16,9 @@ uniform float gamma_out = 1.0;
 uniform float ridge_gain = 1.7;
 uniform float ridge_y0 = 0.015;
 uniform float ridge_y1 = 0.06;
-uniform float tex_on = 1.0;
-uniform float tex_gain = 0.7;
+uniform float tex_on = 0.0;
+uniform float tex_step = 0.6;
+uniform float grid_gain = 1.0;
 
 varying vec3 v_nw;
 varying vec3 v_pw;
@@ -59,17 +61,17 @@ void fragment() {
 
 	float upface = smoothstep(0.8, 0.95, n.y);
 	float ridge = upface * smoothstep(ridge_y0 - 0.004, ridge_y0 + 0.004, v_pw.y) * (1.0 - smoothstep(ridge_y1 - 0.004, ridge_y1 + 0.004, v_pw.y));
-	col += core_col * (ridge * ridge_gain * fog);
-	col += glow_col * (ridge * ridge_gain * 0.3 * fog);
+	vec3 rc = core_col * ridge_gain * fog;
+	col += rc * ridge;
+	col += glow_col * (ridge * ridge_gain * 0.25 * fog);
 
 	if (tex_on > 0.5 && upface > 0.5 && v_pw.y < ridge_y0) {
-		vec2 g = v_pw.xz / 0.6;
-		vec2 lc = fract(g + 0.5) - 0.5;
-		float boxd = max(abs(lc.x), abs(lc.y));
-		float pw = max(fwidth(boxd), 1e-5);
-		float gfade = 1.0 - smoothstep(0.25, 0.7, pw * 6.0);
-		float panel = (1.0 - min(abs(boxd - 0.44) / pw / 1.2, 1.0)) * gfade;
-		col = mix(col, core_col * tex_gain * fog, panel * 0.8);
+		vec2 g2 = v_pw.xz / max(tex_step, 0.01);
+		vec2 fw2 = max(fwidth(g2), vec2(1e-5));
+		float gfade = 1.0 - smoothstep(0.25, 0.7, max(fw2.x, fw2.y));
+		vec2 gr2 = abs(fract(g2) - 0.5) / fw2;
+		float grid = (1.0 - min(min(gr2.x, gr2.y) / 1.2, 1.0)) * gfade;
+		col = mix(col, core_col * grid_gain * fog, grid * 0.85);
 	}
 
 	col = pow(max(col, vec3(0.0)), vec3(max(gamma_out, 0.05)));

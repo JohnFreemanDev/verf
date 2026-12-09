@@ -1,4 +1,4 @@
-// verf line v113 · floor ribbons off (floor is chamfer geometry); free-standing edges only
+// verf line v118 · only floor contour ribbons suppressed; grid + decals draw whole
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -98,8 +98,8 @@ void vertex() {
 	float hw = quad_px / den;
 	if (debug_flat > 0.5) { hw = 0.02; }
 
-	bool floor_lvl = (P.y < 0.06 && abs(d.y) < 0.1);
-	if (floor_lvl) { hw = 0.0; }
+	bool floor_suppress = (P.y < 0.06 && abs(d.y) < 0.1 && kind > 0.5);
+	if (floor_suppress) { hw = 0.0; }
 	float lift = lift_base + hw * abs(dot(dir, nrm));
 
 	v_core_px = core_px;
@@ -107,7 +107,7 @@ void vertex() {
 	v_side = side;
 	v_cc = mix(core_col, hot_col, (1.0 - dep) * 0.4);
 	v_a = 1.0 - cue * 0.6 * clamp(z0 / span, 0.0, 1.0);
-	if (floor_lvl) { v_a = 0.0; }
+	if (floor_suppress) { v_a = 0.0; }
 	v_halo = glow_amount * 0.04;
 	if (kind > 0.5) { v_halo = glow_amount * 0.10; }
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
