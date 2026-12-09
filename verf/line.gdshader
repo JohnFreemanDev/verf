@@ -1,4 +1,4 @@
-// verf line v58 · ray-distance scale (exact px off-axis), Z_CLIP_SCALE depth pull, glued
+// verf line v59 · ray-distance scale (exact px off-axis), surface-safe lift, no clip pull
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -22,7 +22,6 @@ uniform float gain = 1.0;
 uniform float col_ceil = 0.70;
 uniform float blend_lo = 0.12;
 uniform float blend_hi = 0.45;
-uniform float depth_pull = 0.002;
 
 varying float v_side;
 varying float v_core_px;
@@ -113,6 +112,7 @@ void vertex() {
 
 	float hw = quad_px / den;
 	if (debug_flat > 0.5) { hw = 0.02; }
+	float lift = lift_base + hw * abs(dot(dir, nrm));
 
 	v_real_px = max(hw * den, 1e-3);
 	v_core_px = min(core_px, v_real_px * 0.8);
@@ -123,9 +123,8 @@ void vertex() {
 	if (kind > 0.5) { v_halo = glow_amount * 0.20; }
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
 
-	VERTEX = P + nrm * lift_base + dir * (side * hw);
+	VERTEX = P + nrm * lift + dir * (side * hw);
 	NORMAL = nrm;
-	Z_CLIP_SCALE = 1.0 - depth_pull;
 }
 
 void fragment() {
