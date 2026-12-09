@@ -1,5 +1,5 @@
 === FILE: res://verf/line.gdshader
-// verf line v101 · v64 base: no cap, small cm-scale pull actually applied, glued lift
+// verf line v102 · screen-true core metric via fwidth(v_side); geometry/depth unchanged from v101
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -25,7 +25,6 @@ uniform float depth_pull = 0.002;
 
 varying float v_side;
 varying float v_core_px;
-varying float v_real_px;
 varying float v_a;
 varying float v_halo;
 varying vec3 v_cc;
@@ -108,8 +107,7 @@ void vertex() {
 	float hw = quad_px / den;
 	if (debug_flat > 0.5) { hw = 0.02; }
 
-	v_real_px = max(hw * den, 1e-3);
-	v_core_px = min(core_px, v_real_px * 0.8);
+	v_core_px = core_px;
 	v_side = side;
 	v_cc = mix(core_col, hot_col, (1.0 - dep) * 0.4);
 	v_a = 1.0 - cue * 0.6 * clamp(z / span, 0.0, 1.0);
@@ -126,10 +124,11 @@ void fragment() {
 		ALBEDO = vec3(0.0, 3.0, 0.0);
 		ALPHA = 1.0;
 	} else {
-		float s_px = abs(v_side) * v_real_px;
-		float aa = max(fwidth(s_px), 0.35);
-		float cov = clamp((v_core_px + aa * 0.5 - s_px) / aa, 0.0, 1.0);
-		float h = pow(clamp(1.0 - abs(v_side), 0.0, 1.0), 2.0) * (1.0 - cov);
+		float vs = abs(v_side);
+		float aa = max(fwidth(vs), 1e-4);
+		float core_vs = v_core_px * aa;
+		float cov = clamp((core_vs + aa * 0.5 - vs) / aa, 0.0, 1.0);
+		float h = pow(clamp(1.0 - vs, 0.0, 1.0), 2.0) * (1.0 - cov);
 		vec3 col = v_cc * (cov * v_a) + glow_col * (h * v_halo * v_a);
 		col = min(col * gain, vec3(col_ceil));
 		if (gamma_add > 0.5) {
