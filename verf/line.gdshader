@@ -1,4 +1,4 @@
-// verf line v64 · always camera-facing, exact px, no azimuth gates
+// verf line v101 · v64 base: no cap, small cm-scale pull actually applied, glued lift
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -19,9 +19,8 @@ uniform float lift_base = 0.006;
 uniform float min_core_px = 1.0;
 uniform float width_scale = 1.0;
 uniform float gain = 1.0;
-uniform float col_ceil = 0.50;
+uniform float col_ceil = 0.40;
 uniform float depth_pull = 0.002;
-uniform float hw_cap = 0.02;
 
 varying float v_side;
 varying float v_core_px;
@@ -76,7 +75,7 @@ void vertex() {
 	vec3 to_cam = W - CAMERA_POSITION_WORLD;
 	float r = max(length(to_cam), 0.15);
 	vec3 f = unit_or(to_cam, vec3(0.0, 0.0, 1.0));
-	W -= f * (r * depth_pull);
+	W -= f * (r * depth_pull + lift_base);
 
 	vec4 vv = VIEW_MATRIX * vec4(W, 1.0);
 	float z = max(-vv.z, 0.15);
@@ -105,7 +104,7 @@ void vertex() {
 	float core_px = max(wB * 0.5, min_core_px);
 	float quad_px = max(wB * (1.0 + glow_amount * gk) * 0.5 + 0.75, core_px + 0.9);
 
-	float hw = min(quad_px / den, hw_cap);
+	float hw = quad_px / den;
 	if (debug_flat > 0.5) { hw = 0.02; }
 
 	v_real_px = max(hw * den, 1e-3);
@@ -117,7 +116,7 @@ void vertex() {
 	if (kind > 0.5) { v_halo = glow_amount * 0.10; }
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
 
-	VERTEX = P + nrm * lift_base + dir * (side * hw);
+	VERTEX = W + dir * (side * hw);
 	NORMAL = nrm;
 }
 

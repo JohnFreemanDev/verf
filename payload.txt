@@ -1,5 +1,5 @@
 === FILE: res://verf/line.gdshader
-// verf line v85 · constant px + constant brightness, world-depth + graze margin, capped additive
+// verf line v101 · v64 base: no cap, small cm-scale pull actually applied, glued lift
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -16,14 +16,12 @@ uniform vec3 core_col = vec3(1.0, 0.188, 0.275);
 uniform vec3 hot_col = vec3(1.0, 0.886, 0.902);
 uniform vec3 glow_col = vec3(1.0, 0.0, 0.2);
 uniform float debug_flat = 0.0;
-uniform float lift_base = 0.02;
+uniform float lift_base = 0.006;
 uniform float min_core_px = 1.0;
 uniform float width_scale = 1.0;
 uniform float gain = 1.0;
 uniform float col_ceil = 0.40;
-uniform float depth_pull = 0.02;
-uniform float depth_graze = 0.04;
-uniform float debug_view = 0.0;
+uniform float depth_pull = 0.002;
 
 varying float v_side;
 varying float v_core_px;
@@ -78,8 +76,7 @@ void vertex() {
 	vec3 to_cam = W - CAMERA_POSITION_WORLD;
 	float r = max(length(to_cam), 0.15);
 	vec3 f = unit_or(to_cam, vec3(0.0, 0.0, 1.0));
-	float graze = 1.0 - abs(dot(nrm, f));
-	W -= f * (r * (depth_pull + depth_graze * graze) + lift_base * 2.0);
+	W -= f * (r * depth_pull + lift_base);
 
 	vec4 vv = VIEW_MATRIX * vec4(W, 1.0);
 	float z = max(-vv.z, 0.15);
@@ -97,9 +94,12 @@ void vertex() {
 	float focal = max(res.y, 1.0) * 0.5 * abs(PROJECTION_MATRIX[1][1]);
 	float den = (focal / r) * max(dot(dir, ns), 0.05);
 
+	float span = max(fog_span, 1.0);
 	float dep = clamp(z / 18.0, 0.0, 1.0);
 	float taper = 0.94 - 0.10 * dep;
-	float k = 0.8;
+	if (kind > 0.5) { taper = 1.10 - 0.14 * dep; }
+	float k = detail_k;
+	if (kind > 0.5) { k = 1.0; }
 	float wB = width_px * k * taper * width_scale;
 	float gk = 1.2;
 	float core_px = max(wB * 0.5, min_core_px);
@@ -112,7 +112,7 @@ void vertex() {
 	v_core_px = min(core_px, v_real_px * 0.8);
 	v_side = side;
 	v_cc = mix(core_col, hot_col, (1.0 - dep) * 0.4);
-	v_a = 1.0;
+	v_a = 1.0 - cue * 0.6 * clamp(z / span, 0.0, 1.0);
 	v_halo = glow_amount * 0.04;
 	if (kind > 0.5) { v_halo = glow_amount * 0.10; }
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
@@ -122,11 +122,7 @@ void vertex() {
 }
 
 void fragment() {
-	if (debug_view > 0.5) {
-		float val = clamp(v_real_px / 8.0, 0.0, 1.0);
-		ALBEDO = vec3(val);
-		ALPHA = 1.0;
-	} else if (debug_flat > 0.5) {
+	if (debug_flat > 0.5) {
 		ALBEDO = vec3(0.0, 3.0, 0.0);
 		ALPHA = 1.0;
 	} else {
