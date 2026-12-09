@@ -1,5 +1,5 @@
 === FILE: res://verf/line.gdshader
-// verf line v61 · ray-distance px, end-on fade, surface lift + small relative pull
+// verf line v64 · always camera-facing, exact px, no azimuth gates
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -18,12 +18,11 @@ uniform vec3 glow_col = vec3(1.0, 0.0, 0.2);
 uniform float debug_flat = 0.0;
 uniform float lift_base = 0.006;
 uniform float min_core_px = 1.0;
-uniform float width_scale = 2.0;
+uniform float width_scale = 1.0;
 uniform float gain = 1.0;
-uniform float col_ceil = 0.70;
-uniform float blend_lo = 0.12;
-uniform float blend_hi = 0.45;
+uniform float col_ceil = 0.50;
 uniform float depth_pull = 0.002;
+uniform float hw_cap = 0.02;
 
 varying float v_side;
 varying float v_core_px;
@@ -73,7 +72,6 @@ void vertex() {
 	vec3 d = unit_or(TANGENT.xyz, vec3(1.0, 0.0, 0.0));
 	vec3 up = vec3(0.0, 1.0, 0.0);
 	vec3 right = vec3(1.0, 0.0, 0.0);
-	vec3 pv = unit_or(cross(d, nrm), unit_or(cross(d, up), right));
 
 	vec3 W = P + nrm * lift_base;
 	vec3 to_cam = W - CAMERA_POSITION_WORLD;
@@ -92,12 +90,7 @@ void vertex() {
 	} else {
 		ns = unit_or(cross(f, up), unit_or(cross(f, right), right));
 	}
-
-	float c = dot(pv, ns);
-	float ac = abs(c);
-	vec3 pv_s = pv * (c >= 0.0 ? 1.0 : -1.0);
-	float t = 1.0 - smoothstep(blend_lo, blend_hi, ac);
-	vec3 dir = unit_or(mix(pv_s, ns, t), ns);
+	vec3 dir = ns;
 
 	float focal = max(res.y, 1.0) * 0.5 * abs(PROJECTION_MATRIX[1][1]);
 	float den = (focal / r) * max(dot(dir, ns), 0.05);
@@ -110,26 +103,22 @@ void vertex() {
 	if (kind > 0.5) { k = 1.0; }
 	float wB = width_px * k * taper * width_scale;
 	float gk = 1.2;
-	if (kind > 0.5) { gk = 1.5; }
 	float core_px = max(wB * 0.5, min_core_px);
 	float quad_px = max(wB * (1.0 + glow_amount * gk) * 0.5 + 0.75, core_px + 0.9);
 
-	float hw = quad_px / den;
+	float hw = min(quad_px / den, hw_cap);
 	if (debug_flat > 0.5) { hw = 0.02; }
-	float lift = lift_base + hw * abs(dot(dir, nrm));
-
-	float endon = smoothstep(0.02, 0.12, dpl);
 
 	v_real_px = max(hw * den, 1e-3);
 	v_core_px = min(core_px, v_real_px * 0.8);
 	v_side = side;
 	v_cc = mix(core_col, hot_col, (1.0 - dep) * 0.4);
-	v_a = (1.0 - cue * 0.6 * clamp(z / span, 0.0, 1.0)) * endon;
-	v_halo = glow_amount * 0.08;
-	if (kind > 0.5) { v_halo = glow_amount * 0.20; }
+	v_a = 1.0 - cue * 0.6 * clamp(z / span, 0.0, 1.0);
+	v_halo = glow_amount * 0.04;
+	if (kind > 0.5) { v_halo = glow_amount * 0.10; }
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
 
-	VERTEX = P + nrm * lift + dir * (side * hw);
+	VERTEX = P + nrm * lift_base + dir * (side * hw);
 	NORMAL = nrm;
 }
 
