@@ -1,4 +1,4 @@
-// verf hull v8 · рычаги тона и гаммы, дефолт = прежнее поведение
+// verf hull v26 · glow only the raised ridge strip between cells (one line on the ridge, no side doubles)
 shader_type spatial;
 render_mode unshaded, cull_disabled, specular_disabled, ambient_light_disabled, shadows_disabled, world_vertex_coords;
 
@@ -12,6 +12,11 @@ uniform float fog_span = 18.0;
 uniform float tone_gain = 1.0;
 uniform float tone_lift = 0.0;
 uniform float gamma_out = 1.0;
+uniform float ridge_gain = 1.7;
+uniform float ridge_y0 = 0.015;
+uniform float ridge_y1 = 0.06;
+uniform float tex_on = 1.0;
+uniform float tex_gain = 0.7;
 
 varying vec3 v_nw;
 varying vec3 v_pw;
@@ -47,10 +52,26 @@ void fragment() {
 	fd = clamp(fd, 0.0, 1.0);
 	float fr = pow(1.0 - fd, 2.4);
 	float lam = clamp(dot(n, normalize(vec3(-0.42, 0.78, -0.46))) * 0.5 + 0.5, 0.0, 1.0);
-	float fog = 1.0 - cue * 0.6 * clamp(v_z / max(fog_span, 1.0), 0.0, 1.0);
+	float fog = 1.0 - cue * 0.6 * clamp(v_z / max(fog_span, 2.0), 0.0, 1.0);
 	float tone = clamp((0.30 + 0.30 * lam + 0.20 * fr) * back * fog * tone_gain + tone_lift, 0.0, 0.96);
 	vec3 col = mix(bg_col, core_col, tone * (0.45 + 0.55 * shell));
 	col += glow_col * ((0.03 + 0.24 * fr) * glow_amount * fog);
+
+	float upface = smoothstep(0.8, 0.95, n.y);
+	float ridge = upface * smoothstep(ridge_y0 - 0.004, ridge_y0 + 0.004, v_pw.y) * (1.0 - smoothstep(ridge_y1 - 0.004, ridge_y1 + 0.004, v_pw.y));
+	col += core_col * (ridge * ridge_gain * fog);
+	col += glow_col * (ridge * ridge_gain * 0.3 * fog);
+
+	if (tex_on > 0.5 && upface > 0.5 && v_pw.y < ridge_y0) {
+		vec2 g = v_pw.xz / 0.6;
+		vec2 lc = fract(g + 0.5) - 0.5;
+		float boxd = max(abs(lc.x), abs(lc.y));
+		float pw = max(fwidth(boxd), 1e-5);
+		float gfade = 1.0 - smoothstep(0.25, 0.7, pw * 6.0);
+		float panel = (1.0 - min(abs(boxd - 0.44) / pw / 1.2, 1.0)) * gfade;
+		col = mix(col, core_col * tex_gain * fog, panel * 0.8);
+	}
+
 	col = pow(max(col, vec3(0.0)), vec3(max(gamma_out, 0.05)));
 	ALBEDO = to_lin(col);
 }

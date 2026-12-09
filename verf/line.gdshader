@@ -1,4 +1,4 @@
-// verf line v111 · clamp fwidth(v_side) around 1/quad_px (kills periodic holes), in-plane + 2mm gap
+// verf line v113 · floor ribbons off (floor is chamfer geometry); free-standing edges only
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -70,30 +70,25 @@ void vertex() {
 	vec3 d = unit_or(TANGENT.xyz, vec3(1.0, 0.0, 0.0));
 	vec3 up = vec3(0.0, 1.0, 0.0);
 	vec3 right = vec3(1.0, 0.0, 0.0);
-	vec3 pv = unit_or(cross(d, nrm), unit_or(cross(d, up), right));
 
-	vec3 W = P + nrm * lift_base;
-	vec3 to_cam = W - CAMERA_POSITION_WORLD;
+	vec4 vv0 = VIEW_MATRIX * vec4(P, 1.0);
+	float z0 = max(-vv0.z, 0.15);
+	vec3 to_cam = P - CAMERA_POSITION_WORLD;
 	float r = max(length(to_cam), 0.15);
 	vec3 f = unit_or(to_cam, vec3(0.0, 0.0, 1.0));
-
-	vec4 vv = VIEW_MATRIX * vec4(W, 1.0);
-	float z = max(-vv.z, 0.15);
 
 	vec3 dperp = d - f * dot(d, f);
 	float dpl = length(dperp);
 	vec3 ns;
 	if (dpl > 1e-4) { ns = cross(f, dperp / dpl); }
 	else { ns = unit_or(cross(f, up), unit_or(cross(f, right), right)); }
-
-	float cp = abs(dot(pv, ns));
-	vec3 dir = pv;
+	vec3 dir = ns;
 
 	float focal = max(res.y, 1.0) * 0.5 * abs(PROJECTION_MATRIX[1][1]);
-	float den = (focal / r) * max(cp, 0.35);
+	float den = (focal / z0) * max(dot(dir, ns), 0.05);
 
 	float span = max(fog_span, 1.0);
-	float dep = clamp(z / 18.0, 0.0, 1.0);
+	float dep = clamp(z0 / 18.0, 0.0, 1.0);
 	float taper = (kind > 0.5) ? (1.10 - 0.14 * dep) : (0.94 - 0.10 * dep);
 	float k = (kind > 0.5) ? 1.0 : detail_k;
 	float wB = width_px * k * taper * width_scale;
@@ -102,18 +97,22 @@ void vertex() {
 
 	float hw = quad_px / den;
 	if (debug_flat > 0.5) { hw = 0.02; }
-	float fade = smoothstep(0.10, 0.35, cp);
+
+	bool floor_lvl = (P.y < 0.06 && abs(d.y) < 0.1);
+	if (floor_lvl) { hw = 0.0; }
+	float lift = lift_base + hw * abs(dot(dir, nrm));
 
 	v_core_px = core_px;
 	v_quad_px = quad_px;
 	v_side = side;
 	v_cc = mix(core_col, hot_col, (1.0 - dep) * 0.4);
-	v_a = (1.0 - cue * 0.6 * clamp(z / span, 0.0, 1.0)) * fade;
+	v_a = 1.0 - cue * 0.6 * clamp(z0 / span, 0.0, 1.0);
+	if (floor_lvl) { v_a = 0.0; }
 	v_halo = glow_amount * 0.04;
 	if (kind > 0.5) { v_halo = glow_amount * 0.10; }
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
 
-	VERTEX = W + dir * (side * hw);
+	VERTEX = P + nrm * lift + dir * (side * hw);
 	NORMAL = nrm;
 }
 
