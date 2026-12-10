@@ -1,4 +1,4 @@
-// verf line v122 · suppression lattice phase aligned to grid half-shift (no duplicate grid ribbons)
+// verf line v131 · gamma clamp restored (no overbright), halo band 1.5/0.6, tighter fwidth clamp (door flicker)
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -19,9 +19,12 @@ uniform float lift_base = 0.002;
 uniform float min_core_px = 1.5;
 uniform float width_scale = 1.0;
 uniform float gain = 1.0;
-uniform float col_ceil = 0.50;
+uniform float col_ceil = 0.8;
 uniform float aa_px = 1.0;
 uniform float grid_lattice = 0.6;
+uniform float halo_contour = 1.5;
+uniform float halo_detail = 0.6;
+uniform float halo_gk = 1.6;
 
 varying float v_side;
 varying float v_core_px;
@@ -95,7 +98,7 @@ void vertex() {
 	float k = (kind > 0.5) ? 1.0 : detail_k;
 	float wB = width_px * k * taper * width_scale;
 	float core_px = max(wB * 0.5, min_core_px);
-	float quad_px = max(wB * (1.0 + glow_amount * 1.2) * 0.5 + 0.75, core_px + 0.9);
+	float quad_px = max(wB * (1.0 + glow_amount * halo_gk) * 0.5 + 0.75, core_px + 0.9);
 
 	float hw = quad_px / den;
 	if (debug_flat > 0.5) { hw = 0.02; }
@@ -115,8 +118,7 @@ void vertex() {
 	v_cc = mix(core_col, hot_col, (1.0 - dep) * 0.4);
 	v_a = 1.0 - cue * 0.6 * clamp(z0 / span, 0.0, 1.0);
 	if (floor_contour) { v_a = 0.0; }
-	v_halo = glow_amount * 0.04;
-	if (kind > 0.5) { v_halo = glow_amount * 0.10; }
+	v_halo = glow_amount * (kind > 0.5 ? halo_contour : halo_detail);
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
 
 	VERTEX = P + nrm * lift + dir * (side * hw);
@@ -133,12 +135,13 @@ void fragment() {
 	} else {
 		float vs = abs(v_side);
 		float expect = 1.0 / max(v_quad_px, 1e-3);
-		float dv = clamp(fwidth(vs), expect * 0.5, expect * 2.0);
+		float dv = clamp(fwidth(vs), expect * 0.75, expect * 1.5);
 		float s_px = vs / dv;
 		float cov = 1.0 - smoothstep(v_core_px - aa_px * 0.5, v_core_px + aa_px * 0.5, s_px);
 		float h = pow(clamp(1.0 - vs, 0.0, 1.0), 2.0) * (1.0 - cov);
-		vec3 col = v_cc * (cov * v_a) + glow_col * (h * v_halo * v_a);
-		col = min(col * gain, vec3(col_ceil));
+		vec3 col_core = min(v_cc * (cov * v_a) * gain, vec3(col_ceil));
+		vec3 col_halo = glow_col * (h * v_halo * v_a);
+		vec3 col = col_core + col_halo;
 		if (gamma_add > 0.5) {
 			vec3 dl = texture(screen_tex, SCREEN_UV).rgb;
 			vec3 dg = to_gam(dl);
