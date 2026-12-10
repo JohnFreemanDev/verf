@@ -1,4 +1,4 @@
-// verf line v131 · gamma clamp restored (no overbright), halo band 1.5/0.6, tighter fwidth clamp (door flicker)
+// verf line v132 · v126 color path (cap 0.5 + clamp, no saturation blowout); halo band + stable metric
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -19,7 +19,7 @@ uniform float lift_base = 0.002;
 uniform float min_core_px = 1.5;
 uniform float width_scale = 1.0;
 uniform float gain = 1.0;
-uniform float col_ceil = 0.8;
+uniform float col_ceil = 0.6;
 uniform float aa_px = 1.0;
 uniform float grid_lattice = 0.6;
 uniform float halo_contour = 1.5;

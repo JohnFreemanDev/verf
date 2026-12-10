@@ -61,8 +61,8 @@ void fragment() {
 	} else {
 		float lv = 1.0;
 		if (v_ny > 0.5 && v_pw.y < 0.05) { lv = 0.42; }
-		col = mix(core_col, hot_col, 0.5) * ((0.10 + 0.45 * lv) * v_fog);
-		col += glow_col * (0.2 * glow_amount * lv);
+		col = mix(core_col, hot_col, 0.5) * ((0.10 + 0.45 * lv) * v_fog) * strength;
+		col += glow_col * (0.2 * glow_amount * lv) * strength;
 	}
 	if (gamma_add > 0.5) {
 		vec3 dl = texture(screen_tex, SCREEN_UV).rgb;
