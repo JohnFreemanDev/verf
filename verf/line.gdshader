@@ -1,4 +1,4 @@
-// verf line v39 · v30 stable base + ridge-crest mute + gamma-sum ceiling
+// verf line v40 · v30 geometry + ridge-crest mute + gamma-sum ceiling
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -36,13 +36,8 @@ float l2ch(float x) {
 	return mix(lo, hi, step(0.0031308, x));
 }
 
-vec3 to_lin(vec3 c) {
-	return vec3(ch2l(c.r), ch2l(c.g), ch2l(c.b));
-}
-
-vec3 to_gam(vec3 c) {
-	return vec3(l2ch(c.r), l2ch(c.g), l2ch(c.b));
-}
+vec3 to_lin(vec3 c) { return vec3(ch2l(c.r), ch2l(c.g), ch2l(c.b)); }
+vec3 to_gam(vec3 c) { return vec3(l2ch(c.r), l2ch(c.g), l2ch(c.b)); }
 
 void vertex() {
 	vec3 P = VERTEX;
