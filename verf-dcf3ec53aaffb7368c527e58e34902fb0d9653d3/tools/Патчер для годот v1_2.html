@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ВЕРФЬ · код-док · прямая правка файлов Годота</title>
+<style>
+:root{
+--void:#04070c;--dock:#080e15;--surf:rgba(12,20,31,.92);--surf2:rgba(18,29,44,.95);--surf3:rgba(24,38,56,.96);
+--line:rgba(64,214,255,.16);--line2:rgba(64,214,255,.44);
+--ion:#40d6ff;--weld:#ffab2e;--seal:#57f2a0;--cut:#ff3d8b;--alarm:#ff4d5e;--violet:#9d7bff;--core:#ff3046;
+--tx:#e9eef6;--dim:#8ba0b8;--dim2:#5f7590;
+--mono:ui-monospace,'Cascadia Mono','JetBrains Mono',Consolas,'SF Mono',monospace;
+--sans:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{background:var(--void);color:var(--tx);font-family:var(--sans);overflow:hidden;-webkit-font-smoothing:antialiased}
+[hidden]{display:none!important}
+::-webkit-scrollbar{width:11px;height:11px}
+::-webkit-scrollbar-track{background:#060b11;border-left:1px solid rgba(64,214,255,.08)}
+::-webkit-scrollbar-thumb{background:linear-gradient(180deg,#15455a,var(--ion));border-radius:7px;border:2px solid #060b11}
+::-webkit-scrollbar-thumb:hover{background:linear-gradient(180deg,var(--ion),var(--cut))}
+*{scrollbar-width:thin;scrollbar-color:var(--ion) #060b11}
+#bg{position:fixed;inset:0;z-index:0;pointer-events:none;
+background:radial-gradient(900px 540px at 8% -12%,rgba(64,214,255,.14),transparent 62%),
+radial-gradient(760px 480px at 96% 2%,rgba(255,48,70,.10),transparent 60%),
+radial-gradient(1000px 660px at 48% 120%,rgba(157,123,255,.09),transparent 66%),
+linear-gradient(180deg,#04070c,#070d15 58%,#03060a)}
+#grid{position:fixed;inset:0;z-index:1;pointer-events:none;opacity:.4;
+background-image:linear-gradient(rgba(64,214,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(64,214,255,.035) 1px,transparent 1px);
+background-size:44px 44px;mask-image:radial-gradient(ellipse at 50% 36%,#000 26%,transparent 86%)}
+#app{height:100%;display:flex;flex-direction:column;position:relative;z-index:2}
+#top{flex:none;height:56px;display:flex;align-items:center;gap:9px;padding:0 13px;
+background:linear-gradient(180deg,rgba(8,14,21,.97),rgba(8,14,21,.72));border-bottom:1px solid var(--line);backdrop-filter:blur(8px);z-index:20}
+.brand{display:flex;align-items:center;gap:10px;font-weight:900;letter-spacing:.15em;font-size:13px;white-space:nowrap}
+.brand i{width:10px;height:10px;border-radius:2px;background:var(--ion);box-shadow:0 0 14px var(--ion);animation:pulse 2.6s ease-in-out infinite}
+@keyframes pulse{0%,100%{transform:scale(1) rotate(0)}50%{transform:scale(1.28) rotate(45deg)}}
+.brand em{font-style:normal;background:linear-gradient(92deg,var(--ion),var(--core) 62%,var(--weld));-webkit-background-clip:text;background-clip:text;color:transparent}
+.pill{font-family:var(--mono);font-size:10.5px;letter-spacing:.09em;padding:5px 11px;border-radius:16px;border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+#filepill{color:var(--ion);border-color:var(--line2);background:rgba(64,214,255,.06);max-width:26vw;overflow:hidden;text-overflow:ellipsis}
+#checkpill.ok{color:var(--seal);border-color:rgba(87,242,160,.45)}
+#checkpill.bad{color:var(--alarm);border-color:rgba(255,77,94,.5);background:rgba(255,77,94,.07)}
+#checkpill.warn{color:var(--weld);border-color:rgba(255,171,46,.45)}
+#statpill b{color:var(--seal)}
+.grow{margin-left:auto}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:8px 13px;border-radius:9px;border:1px solid var(--line);
+background:var(--surf);color:var(--tx);font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;cursor:pointer;transition:.15s;white-space:nowrap}
+.btn:hover{border-color:var(--line2);box-shadow:0 0 14px rgba(64,214,255,.22);transform:translateY(-1px)}
+.btn:active{transform:scale(.97)}
+.btn.pri{background:linear-gradient(96deg,#1493b8,var(--ion) 55%,var(--core));color:#04121a;font-weight:800;border-color:rgba(170,240,255,.5);box-shadow:0 0 20px rgba(64,214,255,.28)}
+.btn.weld{border-color:rgba(255,171,46,.45);color:var(--weld)}
+.btn.cut{border-color:rgba(255,61,139,.45);color:var(--cut)}
+.btn.seal{border-color:rgba(87,242,160,.45);color:var(--seal)}
+.btn.tiny{padding:5px 9px;font-size:9px;letter-spacing:.09em}
+.btn.icon{padding:8px;width:34px}
+.btn[disabled]{opacity:.35;pointer-events:none}
+.btn svg{width:15px;height:15px;fill:currentColor;flex:none}
+#main{flex:1;min-height:0;display:grid;grid-template-columns:238px minmax(0,1fr) 384px;gap:12px;padding:12px}
+.pane{background:var(--surf);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;min-height:0;overflow:hidden;backdrop-filter:blur(7px)}
+.phead{flex:none;display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid rgba(64,214,255,.12);background:linear-gradient(180deg,rgba(18,29,44,.7),transparent)}
+.phead h2{font-family:var(--mono);font-size:9.5px;letter-spacing:.24em;color:var(--dim);text-transform:uppercase;font-weight:600}
+.phead .cnt{font-family:var(--mono);font-size:9.5px;color:var(--weld)}
+.tabs{display:flex;gap:4px;margin-left:auto}
+.tab{padding:5px 10px;border-radius:7px;border:1px solid transparent;background:none;color:var(--dim);font-family:var(--mono);font-size:9.5px;letter-spacing:.11em;cursor:pointer}
+.tab.on{border-color:var(--line2);color:var(--ion);background:rgba(64,214,255,.08)}
+.row{flex:none;display:flex;gap:7px;padding:9px 12px;border-bottom:1px solid rgba(64,214,255,.09);align-items:center}
+input[type=text],input[type=search],input[type=number],textarea,select{font-family:var(--mono);font-size:11.5px;color:var(--tx);background:rgba(2,6,11,.74);
+border:1px solid var(--line);border-radius:8px;padding:8px 10px;outline:none;width:100%}
+input:focus,textarea:focus,select:focus{border-color:var(--line2);box-shadow:0 0 0 3px rgba(64,214,255,.1)}
+textarea{resize:vertical;line-height:1.6;min-height:84px;white-space:pre;overflow-wrap:normal;overflow-x:auto;tab-size:4}
+.mini{font-family:var(--mono);font-size:9.5px;color:var(--dim);white-space:nowrap}
+#filelist{flex:1;overflow:auto;padding:9px}
+.fcard{border:1px solid var(--line);border-radius:10px;background:var(--surf2);padding:9px 10px;margin-bottom:7px;cursor:pointer;transition:.15s}
+.fcard:hover{border-color:var(--line2);transform:translateX(2px)}
+.fcard.on{border-color:var(--ion);box-shadow:0 0 0 2px rgba(64,214,255,.15),0 0 18px rgba(64,214,255,.12)}
+.fcard .fn{font-size:11.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fcard .fp{font-family:var(--mono);font-size:8.5px;color:var(--dim2);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fcard .fm{font-family:var(--mono);font-size:9px;color:var(--dim);margin-top:5px;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.fcard .fa{display:flex;gap:4px;margin-top:7px}
+.fcard .fa .btn{padding:3px 6px;font-size:8.5px}
+.lang{font-family:var(--mono);font-size:8px;letter-spacing:.1em;padding:2px 6px;border-radius:4px;border:1px solid currentColor;color:var(--violet)}
+.dot-ch{width:7px;height:7px;border-radius:50%;background:var(--seal);box-shadow:0 0 8px var(--seal);flex:none}
+#pathrow{flex:none;padding:9px 12px;border-top:1px solid rgba(64,214,255,.12);background:rgba(6,11,17,.5)}
+#pathrow label{display:block;font-family:var(--mono);font-size:8.5px;letter-spacing:.18em;color:var(--dim);margin-bottom:5px}
+#codebody{flex:1;overflow:auto;position:relative;min-height:0}
+#code{font-family:var(--mono);font-size:11.5px;line-height:1.62;padding:8px 0 40px;tab-size:4}
+.ln{display:flex;gap:12px;padding:0 12px;white-space:pre}
+.ln:hover{background:rgba(64,214,255,.05)}
+.ln .no{color:#39506e;min-width:48px;text-align:right;user-select:none;flex:none}
+.ln .tx{color:#c6d5e6}
+.ln.hit{background:rgba(87,242,160,.07);box-shadow:inset 3px 0 0 var(--seal)}
+.ln.err{background:rgba(255,77,94,.09);box-shadow:inset 3px 0 0 var(--alarm)}
+.ln.cur{background:rgba(255,171,46,.18)}
+.ln mark{background:rgba(64,214,255,.3);color:#fff;border-radius:3px}
+.ln mark.cur{background:var(--weld);color:#100a02}
+#drop{position:absolute;inset:0;display:grid;place-items:center;background:rgba(4,8,13,.95);border:2px dashed var(--line2);border-radius:12px;z-index:5;text-align:center;padding:22px}
+#drop h3{font-size:18px;font-weight:900;margin-bottom:8px}
+#drop p{color:var(--dim);font-size:12px;line-height:1.7;max-width:400px;margin:0 auto 14px}
+#jrnbody,#chkbody{flex:1;overflow:auto;min-height:0;padding:10px 12px 30px;display:flex;flex-direction:column;gap:10px}
+.hunk{border:1px solid var(--line);border-radius:11px;overflow:hidden;background:rgba(2,6,11,.5);flex:none}
+.hunk .hh{display:flex;align-items:center;gap:8px;padding:8px 11px;background:rgba(18,29,44,.8);font-family:var(--mono);font-size:10px;flex-wrap:wrap}
+.hunk .hh .st{margin-left:auto}
+.hunk pre{font-family:var(--mono);font-size:11px;line-height:1.6;padding:8px 11px;white-space:pre-wrap;word-break:break-word;tab-size:4}
+.hunk pre.b{color:#ff9dbb;background:rgba(255,61,139,.07);border-bottom:1px solid rgba(255,61,139,.16)}
+.hunk pre.a{color:#a9f5cd;background:rgba(87,242,160,.07)}
+.chk{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:rgba(2,6,11,.5);display:flex;gap:9px;align-items:flex-start;cursor:pointer;flex:none}
+.chk:hover{border-color:var(--line2)}
+.chk .cl{font-family:var(--mono);font-size:9.5px;color:var(--weld);min-width:44px;flex:none}
+.chk .cm{font-size:11.5px;line-height:1.55}
+.chk.e{border-color:rgba(255,77,94,.45);background:rgba(255,77,94,.06)}
+.chk.e .cl{color:var(--alarm)}
+.chk.w{border-color:rgba(255,171,46,.4)}
+.chk.i{border-color:rgba(87,242,160,.35)}
+.chk.i .cl{color:var(--seal)}
+.empty{padding:30px 18px;text-align:center;color:var(--dim);font-size:12.5px;line-height:1.7}
+.empty b{color:var(--tx)}
+#oplist{flex:1;overflow:auto;padding:9px 11px 18px;display:flex;flex-direction:column;gap:8px;min-height:80px;overscroll-behavior:contain}
+.ocard{border:1px solid var(--line);border-radius:11px;background:var(--surf2);padding:9px 10px;cursor:grab;transition:.15s;position:relative;overflow:hidden;flex:none}
+.ocard:hover{border-color:var(--line2)}
+.ocard.sel{border-color:var(--ion);box-shadow:0 0 0 2px rgba(64,214,255,.15)}
+.ocard.drag{opacity:.35}
+.ocard.over{border-color:var(--weld);box-shadow:0 -3px 0 -1px var(--weld)}
+.ocard.rev{opacity:.5}
+.orow{display:flex;align-items:center;gap:8px;min-width:0}
+.orow input[type=checkbox]{width:15px;height:15px;accent-color:var(--ion);cursor:pointer;flex:none}
+.oname{font-weight:700;font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{font-family:var(--mono);font-size:8px;letter-spacing:.1em;padding:3px 6px;border-radius:5px;border:1px solid currentColor;flex:none}
+.t-replace{color:var(--ion)}.t-insert{color:var(--weld)}.t-range{color:var(--violet)}.t-append{color:var(--seal)}.t-delete{color:var(--cut)}
+.s-ok{color:var(--seal)}.s-rev{color:var(--dim)}
+.osnip{font-family:var(--mono);font-size:9.5px;color:#93a9c2;margin-top:6px;background:rgba(2,6,11,.6);border-radius:7px;padding:6px 8px;max-height:46px;overflow:hidden;white-space:pre-wrap;word-break:break-all;border-left:2px solid rgba(64,214,255,.3);tab-size:4}
+.ometa{font-family:var(--mono);font-size:9px;color:var(--dim);margin-top:6px;display:flex;gap:9px;flex-wrap:wrap}
+.oacts{display:flex;gap:5px;margin-top:9px;padding-top:8px;border-top:1px solid rgba(64,214,255,.1);flex-wrap:wrap;cursor:default}
+.oacts .btn{padding:5px 9px;font-size:9px;letter-spacing:.08em}
+.bulkbar{flex:none;display:flex;align-items:center;gap:6px;padding:8px 11px;border-top:1px solid rgba(64,214,255,.12);background:rgba(18,29,44,.6);flex-wrap:wrap}
+.bulkbar .mini{margin-right:auto}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:min(600px,100%);z-index:60;background:linear-gradient(180deg,rgba(10,17,26,.99),rgba(6,11,18,.99));
+border-left:1px solid var(--line2);box-shadow:-30px 0 70px rgba(0,0,0,.6);display:flex;flex-direction:column;transform:translateX(102%);transition:transform .28s cubic-bezier(.2,.8,.2,1)}
+#drawer.open{transform:none}
+.dhead{flex:none;display:flex;align-items:center;gap:10px;padding:13px 15px;border-bottom:1px solid var(--line)}
+.dhead h3{font-size:15px;font-weight:900;letter-spacing:.05em}
+.dbody{flex:1;overflow:auto;padding:15px;display:flex;flex-direction:column;gap:13px}
+.field label{display:block;font-family:var(--mono);font-size:9px;letter-spacing:.18em;color:var(--dim);text-transform:uppercase;margin-bottom:6px}
+.seg{display:flex;gap:5px;flex-wrap:wrap}
+.seg button{flex:1;min-width:84px;padding:9px 6px;border-radius:8px;border:1px solid var(--line);background:rgba(2,6,11,.6);color:var(--dim);font-family:var(--mono);font-size:9.5px;letter-spacing:.07em;cursor:pointer}
+.seg button.on{border-color:var(--ion);color:var(--ion);background:rgba(64,214,255,.1)}
+.flags{display:flex;gap:13px;flex-wrap:wrap}
+.flags label{display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:10px;color:var(--dim);cursor:pointer}
+.flags input{width:15px;height:15px;accent-color:var(--weld)}
+.hint{font-family:var(--mono);font-size:9.5px;color:var(--dim);line-height:1.6}
+#anchors{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}
+#anchors button{padding:4px 8px;border-radius:6px;border:1px solid rgba(157,123,255,.35);background:rgba(157,123,255,.07);color:var(--violet);font-family:var(--mono);font-size:9px;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#anchors button:hover{background:rgba(157,123,255,.18)}
+#matchbox{border:1px solid var(--line);border-radius:10px;padding:10px;background:rgba(2,6,11,.55);font-family:var(--mono);font-size:10.5px;line-height:1.6;max-height:210px;overflow:auto;white-space:pre-wrap;word-break:break-word;color:#9fb4cb;tab-size:4}
+#matchbox b{color:var(--weld)}
+#matchbox .ok{color:var(--seal)}
+#matchbox .bad{color:var(--alarm)}
+.dfoot{flex:none;display:flex;gap:8px;padding:13px 15px;border-top:1px solid var(--line);background:rgba(18,29,44,.5);flex-wrap:wrap}
+#scrim{position:fixed;inset:0;z-index:55;background:rgba(3,6,11,.6);backdrop-filter:blur(3px);opacity:0;pointer-events:none;transition:.25s}
+#scrim.on{opacity:1;pointer-events:auto}
+.modal{position:fixed;inset:0;z-index:70;display:grid;place-items:center;padding:20px;background:rgba(3,6,11,.82);backdrop-filter:blur(6px);overflow:auto}
+.mcard{width:min(720px,100%);background:var(--surf2);border:1px solid var(--line2);border-radius:16px;padding:21px;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+.mcard h3{font-size:19px;font-weight:900;margin-bottom:6px}
+.mcard p{color:var(--dim);font-size:12.5px;line-height:1.7;margin-bottom:13px}
+#toasts{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:99;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
+.toast{pointer-events:auto;display:flex;align-items:center;gap:12px;padding:11px 16px;border-radius:11px;border:1px solid var(--line2);background:rgba(14,23,36,.97);box-shadow:0 14px 40px rgba(0,0,0,.5);font-size:12.5px;animation:tin .25s ease;max-width:92vw}
+.toast.bad{border-color:rgba(255,77,94,.5)}.toast.good{border-color:rgba(87,242,160,.5)}
+@keyframes tin{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.toast button{padding:5px 11px;border-radius:7px;border:1px solid var(--line2);background:none;color:var(--ion);font-family:var(--mono);font-size:9.5px;cursor:pointer}
+#fpAutoRow{display:flex;align-items:center;gap:7px;margin-bottom:7px}
+#fpAutoRow .fchk{display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:9px;letter-spacing:.1em;color:var(--dim);cursor:pointer;flex:1;min-width:0}
+#fpAutoRow .fchk input{width:14px;height:14px;accent-color:var(--ion);cursor:pointer;flex:none}
+#fpAutoRow .fchk:hover{color:var(--tx)}
+#fpAutoRow .btn{padding:4px 8px;font-size:8.5px;flex:none}
+#fpInfo{font-family:var(--mono);font-size:8.5px;color:var(--dim2);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#fpInfo.on{color:var(--seal)}
+@media(max-width:1240px){#pathrow{display:block}#rail{flex-wrap:wrap}#pathrow{width:100%;border-top:1px solid rgba(64,214,255,.12)}}
+#paneswitch{display:none}
+@media(max-width:1240px){
+#main{grid-template-columns:minmax(0,1fr) 350px;grid-template-rows:auto minmax(0,1fr)}
+#rail{grid-column:1/-1;flex-direction:row;align-items:center}
+#rail .phead{border-bottom:0;border-right:1px solid rgba(64,214,255,.12);flex:none}
+#rail .row{border-bottom:0;padding:7px 9px;flex:none;width:210px}
+#filelist{display:flex;gap:7px;padding:7px;overflow-x:auto;overflow-y:hidden}
+.fcard{margin:0;min-width:210px;flex:none}
+.fcard .fa{display:none}
+#pathrow{display:none}
+}
+@media(max-width:900px){
+#main{grid-template-columns:1fr;grid-template-rows:auto auto minmax(0,1fr);padding:9px;gap:9px}
+#paneswitch{display:flex;gap:5px}
+#paneswitch .btn{flex:1}
+.pane.hide-m{display:none}
+#filepill{max-width:22vw}
+#statpill,#checkpill{display:none}
+.brand span{display:none}
+.btn .lbl{display:none}
+}
+</style>
+</head>
+<body>
+<div id="bg"></div><div id="grid"></div>
+<div id="app">
+<header id="top">
+<div class="brand"><i></i><span>ВЕРФЬ <em>· код-док</em></span></div>
+<div class="pill" id="filepill">—</div>
+<div class="pill" id="checkpill">—</div>
+<div class="pill" id="statpill">правок <b>0</b></div>
+<div class="grow"></div>
+<button class="btn" id="bLoad" type="button"><svg viewBox="0 0 24 24"><path d="M12 3 7 8h3v6h4V8h3l-5-5zM5 18h14v2H5z"/></svg><span class="lbl">ФАЙЛЫ</span></button>
+<button class="btn" id="bPaste" type="button"><svg viewBox="0 0 24 24"><path d="M19 3h-4.2A3 3 0 0 0 9.2 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-7 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/></svg><span class="lbl">ТЕКСТ</span></button>
+<button class="btn weld" id="bMap" type="button"><svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h10v2H4z"/></svg><span class="lbl">КАРТА</span></button>
+<button class="btn seal" id="bReset" type="button" title="Вернуть файл к исходному тексту"><span class="lbl">СБРОС</span></button>
+<button class="btn pri" id="bExport" type="button"><svg viewBox="0 0 24 24"><path d="M12 16 7 11h3V4h4v7h3l-5 5zM5 18h14v2H5z"/></svg><span class="lbl">PAYLOAD</span></button>
+</header>
+<div id="main">
+<section class="pane" id="rail">
+<div class="phead"><h2>файлы</h2><span class="cnt" id="fcount">0</span></div>
+<div class="row"><input type="search" id="fSearch" placeholder="поиск файла…" autocomplete="off"><button class="btn pri tiny" id="bNewFile" type="button">+</button></div>
+<div id="filelist"></div>
+<div id="fpAutoRow"><label class="fchk"><input type="checkbox" id="fpAuto"><span>АВТОПУТЬ</span></label><button class="btn tiny" id="fpPick" type="button" title="Указать корень проекта — папку с project.godot">ПАПКА</button></div>
+<div id="fpInfo">папка не указана</div>
+<input type="file" id="folderInput" webkitdirectory directory multiple hidden>
+<div id="pathrow"><label>путь для payload</label><input type="text" id="fPath" placeholder="res://verf/room.gd" spellcheck="false"></div>
+</section>
+<div id="paneswitch"><button class="btn pri" data-pane="code" type="button">КОД</button><button class="btn" data-pane="ops" type="button">ПРАВКИ</button></div>
+<section class="pane" id="codepane">
+<div class="phead"><h2>корпус файла</h2><span class="cnt" id="cmeta"></span>
+<div class="tabs">
+<button class="tab on" data-tab="code" type="button">КОД</button>
+<button class="tab" data-tab="jrn" type="button">ИЗМЕНЕНИЯ</button>
+<button class="tab" data-tab="chk" type="button">ПРОВЕРКА</button>
+</div></div>
+<div class="row" id="searchrow">
+<input type="search" id="cSearch" placeholder="поиск по файлу… (Ctrl+F)" autocomplete="off">
+<span class="mini" id="sInfo">0/0</span>
+<button class="btn icon tiny" id="sPrev" type="button">↑</button>
+<button class="btn icon tiny" id="sNext" type="button">↓</button>
+</div>
+<div id="codebody"><div id="code"></div>
+<div id="drop" hidden><div>
+<h3>Брось сюда файлы Годота</h3>
+<p>.gd, .gdshader, .tres, .tscn, .cfg — можно сразу несколько. Док правит их напрямую и отдаёт одним payload.txt под install.gd.</p>
+<button class="btn pri" id="dropPick" type="button">ВЫБРАТЬ ФАЙЛЫ</button>
+</div></div>
+</div>
+<div id="jrnbody" hidden></div>
+<div id="chkbody" hidden></div>
+</section>
+<section class="pane hide-m" id="oppane">
+<div class="phead"><h2>журнал правок</h2><span class="cnt" id="ocount">0</span>
+<div class="tabs"><select id="oSort" style="width:auto;padding:5px 8px;font-size:9.5px">
+<option value="order">порядок</option><option value="name">имя</option><option value="type">тип</option></select></div>
+</div>
+<div class="row">
+<input type="search" id="oSearch" placeholder="фильтр журнала…" autocomplete="off">
+<select id="oFilter" style="width:auto;padding:8px;font-size:10px">
+<option value="all">все</option><option value="live">действующие</option><option value="rev">откаченные</option></select>
+<button class="btn pri tiny" id="bNewOp" type="button">+ ПРАВКА</button>
+</div>
+<div id="oplist"></div>
+<div class="bulkbar">
+<span class="mini" id="bulkInfo">выбрано 0</span>
+<button class="btn tiny" id="bAll" type="button">ВСЕ</button>
+<button class="btn tiny cut" id="bDelOps" type="button">УБРАТЬ ИЗ ЖУРНАЛА</button>
+<button class="btn tiny weld" id="bUndo" type="button">ОТКАТ · CTRL+Z</button>
+</div>
+</section>
+</div>
+</div>
+<div id="scrim"></div>
+<aside id="drawer">
+<div class="dhead"><h3 id="dTitle">Новая правка</h3><div class="grow"></div><button class="btn icon" id="dClose" type="button">✕</button></div>
+<div class="dbody">
+<div class="field"><label>название</label><input type="text" id="fName" placeholder="например: кэш на семя"></div>
+<div class="field"><label>что делаем</label>
+<div class="seg" id="segType">
+<button data-t="replace" class="on" type="button">ЗАМЕНИТЬ</button>
+<button data-t="insert" type="button">У ЯКОРЯ</button>
+<button data-t="range" type="button">СТРОКИ</button>
+<button data-t="append" type="button">В КРАЙ</button>
+<button data-t="delete" type="button">ВЫРЕЗАТЬ</button>
+</div>
+<div class="hint" id="typeHint" style="margin-top:7px"></div>
+</div>
+<div class="field" id="wrapFind"><label id="lblFind">найти — точный текст из файла</label>
+<textarea id="fFind" spellcheck="false" placeholder="вставь фрагмент посимвольно, включая табы"></textarea>
+<div id="anchors"></div>
+</div>
+<div class="field" id="wrapRange" hidden><label>номера строк</label>
+<div style="display:flex;gap:8px"><input type="number" id="fA" min="1" placeholder="от"><input type="number" id="fB" min="1" placeholder="до"></div>
+<div class="hint" style="margin-top:6px">Нумерация с 1, как в корпусе. Границы включительно.</div>
+</div>
+<div class="field" id="wrapRepl"><label id="lblRepl">заменить на</label><textarea id="fRepl" spellcheck="false" placeholder="новый код; табы сохраняются как есть"></textarea></div>
+<div class="field" id="wrapAnchor" hidden><label>сторона якоря</label>
+<div class="seg" id="segAnchor"><button data-a="before" class="on" type="button">ПЕРЕД</button><button data-a="after" type="button">ПОСЛЕ</button></div>
+</div>
+<div class="field" id="wrapPos" hidden><label>куда</label>
+<div class="seg" id="segPos"><button data-p="end" class="on" type="button">В КОНЕЦ</button><button data-p="start" type="button">В НАЧАЛО</button></div>
+</div>
+<div class="field" id="wrapFlags"><label>флаги</label>
+<div class="flags">
+<label><input type="checkbox" id="fAll">все совпадения</label>
+<label><input type="checkbox" id="fRegex">regex</label>
+<label><input type="checkbox" id="fCase">учитывать регистр</label>
+</div>
+<div class="hint" style="margin-top:7px">Без regex поиск буквальный. С regex доступны группы $1, $2.</div>
+</div>
+<div class="field"><label>проверка по файлу</label><div id="matchbox">—</div></div>
+</div>
+<div class="dfoot">
+<button class="btn pri" id="dApply" type="button">ПРИМЕНИТЬ В ФАЙЛ</button>
+<button class="btn" id="dCancel" type="button">ОТМЕНА</button>
+<div class="grow"></div>
+<button class="btn cut" id="dRevert" type="button" hidden>ОТКАТИТЬ ПРАВКУ</button>
+</div>
+</aside>
+<div class="modal" id="pasteModal" hidden>
+<div class="mcard">
+<h3>Новый файл из текста</h3>
+<p>Вставь содержимое и задай путь — по расширению док выберет проверку. Путь сразу пойдёт в payload.</p>
+<input type="text" id="pastePath" placeholder="res://verf/editor.gd" style="margin-bottom:10px" spellcheck="false">
+<textarea id="pasteArea" style="min-height:260px" spellcheck="false" placeholder="содержимое файла…"></textarea>
+<div style="display:flex;gap:8px;margin-top:13px;flex-wrap:wrap">
+<button class="btn pri" id="pasteOk" type="button">В ДОК</button>
+<button class="btn" id="pasteCancel" type="button">ОТМЕНА</button>
+</div>
+</div>
+</div>
+<div class="modal" id="mapModal" hidden>
+<div class="mcard">
+<h3 id="mapTitle">Карта файла</h3>
+<p id="mapHint">Скелет: точные строки и номера. Вырезка отдаёт кусок без изменений — удобно для точных якорей.</p>
+<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+<input type="number" id="mapA" placeholder="от строки" style="width:130px">
+<input type="number" id="mapB" placeholder="до строки" style="width:130px">
+<button class="btn tiny" id="mapCut" type="button">ВЫРЕЗАТЬ</button>
+<button class="btn tiny" id="mapAll" type="button">ВСЯ КАРТА</button>
+</div>
+<textarea id="mapX" spellcheck="false" style="min-height:320px"></textarea>
+<div style="display:flex;gap:8px;margin-top:13px;flex-wrap:wrap">
+<button class="btn seal" id="mapCopy" type="button">КОПИРОВАТЬ</button>
+<button class="btn" id="mapDl" type="button">СКАЧАТЬ</button>
+<div class="grow"></div>
+<button class="btn cut" id="mapClose" type="button">ЗАКРЫТЬ</button>
+</div>
+</div>
+</div>
+<div class="modal" id="expModal" hidden>
+<div class="mcard">
+<h3>payload.txt</h3>
+<p>Только изменённые файлы, каждый целиком, в формате install.gd. Ничего не наслаивается: это готовый текст файлов.</p>
+<div class="mini" id="expInfo" style="margin-bottom:9px"></div>
+<textarea id="expX" spellcheck="false" style="min-height:300px"></textarea>
+<div style="display:flex;gap:8px;margin-top:13px;flex-wrap:wrap">
+<button class="btn pri" id="expDl" type="button">СКАЧАТЬ PAYLOAD</button>
+<button class="btn seal" id="expCopy" type="button">КОПИРОВАТЬ</button>
+<button class="btn" id="expOne" type="button">ТОЛЬКО ТЕКУЩИЙ ФАЙЛ</button>
+<div class="grow"></div>
+<button class="btn cut" id="expClose" type="button">ЗАКРЫТЬ</button>
+</div>
+</div>
+</div>
+<div id="toasts"></div>
+<input type="file" id="fileInput" multiple hidden>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const rxEsc=s=>String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+const uid=()=>Math.random().toString(36).slice(2,9);
+const fmtB=n=>n<1024?n+' Б':n<1048576?(n/1024).toFixed(1)+' КБ':(n/1048576).toFixed(2)+' МБ';
+const NL=String.fromCharCode(10);
+function extOf(n){const m=String(n).toLowerCase().match(/\.([a-z0-9]+)$/);return m?m[1]:''}
+function langOf(n){const e=extOf(n);
+if(e==='gd')return'GDSCRIPT';if(e==='gdshader'||e==='shader'||e==='glsl')return'SHADER';
+if(e==='tres'||e==='tscn')return'TRES';if(e==='json')return'JSON';if(e==='cfg'||e==='godot'||e==='ini')return'CFG';
+if(e==='cs')return'C#';if(e==='py')return'PY';if(e==='js')return'JS';if(e==='html')return'HTML';return e?e.toUpperCase():'TXT'}
+const S={files:[],active:null,ui:{tab:'code',pane:'code',fq:'',q:'',filter:'all',sort:'order',sel:new Set(),search:'',mi:0,matches:[],errLine:-1}};
+let draft=null,editing=null,dragId=null,warned=false;
+
+function save(){try{localStorage.setItem('verf_gd1',JSON.stringify({files:S.files.map(f=>({id:f.id,path:f.path,text:f.text,orig:f.orig,ops:f.ops.map(o=>({id:o.id,name:o.name,type:o.type,status:o.status,line:o.line,count:o.count,before:o.before,after:o.after}))})),active:S.active}))}
+catch(e){if(!warned){warned=true;toast('Док не влез в локальное хранилище — работает в памяти. Забери payload кнопкой.','bad')}}}
+function restore(){try{const d=JSON.parse(localStorage.getItem('verf_gd1')||'null');
+if(d&&Array.isArray(d.files)&&d.files.length){S.files=d.files.map(f=>({id:f.id||uid(),path:f.path||'res://file.gd',text:f.text||'',orig:f.orig||f.text||'',ops:f.ops||[],undo:[]}));
+S.active=d.active||S.files[0].id;return true}}catch(e){}return false}
+function F(){return S.files.find(f=>f.id===S.active)||S.files[0]||null}
+function normPath(p){p=String(p||'').trim().replace(/\\/g,'/');if(!p)return'res://file.gd';
+if(!/^[a-z]+:\/\//i.test(p))p='res://'+p.replace(/^\/+/,'');return p}
+function newFile(path,text){const p=normPath(path);const f={id:uid(),path:p,text:String(text||''),orig:String(text||''),ops:[],undo:[]};
+S.files.push(f);S.active=f.id;return f}
+function changed(f){return f.text!==f.orig}
+function liveOps(f){return f.ops.filter(o=>o.status==='ok').length}
+
+function toast(msg,kind,act){const el=document.createElement('div');el.className='toast'+(kind?' '+kind:'');
+const s=document.createElement('span');s.textContent=msg;el.appendChild(s);
+if(act){const b=document.createElement('button');b.textContent=act.label;b.onclick=()=>{act.fn();el.remove()};el.appendChild(b)}
+$('toasts').appendChild(el);
+setTimeout(()=>{el.style.transition='.3s';el.style.opacity='0';el.style.transform='translateY(10px)';setTimeout(()=>el.remove(),320)},act?6000:2800)}
+
+/* ---------- движок правок ---------- */
+function makeRx(find,flags){const src=flags.regex?find:rxEsc(find);if(!src)return null;
+try{return new RegExp(src,(flags.all?'g':'')+(flags.case?'':'i'))}catch(e){return null}}
+function lineAt(text,idx){return text.slice(0,Math.max(0,idx)).split(NL).length}
+function applyOp(text,op){
+const L=text.split(NL);
+if(op.type==='append'){
+const out=op.pos==='start'?op.repl+text:text+op.repl;
+return{text:out,status:'ok',count:1,line:op.pos==='start'?1:L.length,before:op.pos==='start'?'(начало файла)':'(конец файла)',after:op.repl.slice(0,300)}}
+if(op.type==='range'||op.type==='delete'){
+let a=Math.max(1,Math.min(op.a|0||1,L.length)),b=Math.max(a,Math.min(op.b|0||a,L.length));
+const old=L.slice(a-1,b).join(NL);
+const ins=op.type==='delete'?[]:String(op.repl||'').split(NL);
+const nl=L.slice(0,a-1).concat(ins,L.slice(b));
+return{text:nl.join(NL),status:'ok',count:b-a+1,line:a,before:old,after:ins.join(NL)}}
+if(!op.find)return{text,status:'miss',count:0};
+const rx=makeRx(op.find,op.flags);if(!rx)return{text,status:'miss',count:0,err:'regex'};
+const g=new RegExp(rx.source,rx.flags.includes('g')?rx.flags:rx.flags+'g');
+const ms=[...text.matchAll(g)];
+if(!ms.length)return{text,status:'miss',count:0};
+const m=ms[0];let out;
+if(op.type==='insert'){
+const once=new RegExp(rx.source,rx.flags.replace('g',''));
+const rep=mm=>op.anchor==='before'?op.repl+mm:mm+op.repl;
+out=op.flags.all?text.replace(g,rep):text.replace(once,rep)}
+else{const repl=op.flags.regex?op.repl:op.repl.replace(/\$/g,'$$$$');out=text.replace(rx,repl)}
+const delta=out.length-text.length;
+return{text:out,status:ms.length>1&&!op.flags.all?'multi':'ok',count:ms.length,line:lineAt(text,m.index),
+before:text.slice(Math.max(0,m.index-90),m.index+m[0].length+90),
+after:out.slice(Math.max(0,m.index-90),m.index+m[0].length+delta+90)}}
+function pushUndo(f){f.undo=f.undo||[];f.undo.push({text:f.text,ops:JSON.parse(JSON.stringify(f.ops))});if(f.undo.length>25)f.undo.shift()}
+function commit(op){const f=F();if(!f)return null;
+const r=applyOp(f.text,op);
+if(r.status==='miss')return r;
+pushUndo(f);
+const before=f.text;f.text=r.text;
+const rec={id:op.id||uid(),name:op.name,type:op.type,status:'ok',line:r.line,count:r.count,
+before:r.before||'',after:r.after||'',ts:Date.now()};
+const i=f.ops.findIndex(o=>o.id===rec.id);
+if(i>=0)f.ops[i]=rec;else f.ops.push(rec);
+refresh();return r}
+function undoLast(){const f=F();if(!f||!f.undo||!f.undo.length){toast('Откатывать нечего','bad');return}
+const u=f.undo.pop();f.text=u.text;f.ops=u.ops;S.ui.sel.clear();refresh();toast('Откачено последнее изменение')}
+function revertOp(id){const f=F();if(!f)return;const o=f.ops.find(x=>x.id===id);if(!o||o.status!=='ok'){toast('Правка уже откачена','bad');return}
+if(!o.before&&o.type!=='append'&&o.type!=='range'&&o.type!=='delete'){toast('Нет данных для отката','bad');return}
+pushUndo(f);
+const r=applyOp(f.text,{type:'replace',find:o.after,repl:o.before,flags:{all:false,regex:false,case:true}});
+if(r.status==='miss'){toast('Фрагмент уже изменён позже — откати сначала свежие правки','bad');f.undo.pop();return}
+f.text=r.text;o.status='rev';refresh();toast('Правка откачена: '+o.name)}
+function resetFile(){const f=F();if(!f)return;if(!changed(f)){toast('Файл уже исходный','bad');return}
+pushUndo(f);const ot=f.text,oo=JSON.parse(JSON.stringify(f.ops));
+f.text=f.orig;f.ops=[];refresh();
+toast('Файл возвращён к исходному','good',{label:'ВЕРНУТЬ',fn:()=>{f.text=ot;f.ops=oo;refresh()}})}
+
+/* ---------- проверка ---------- */
+function stripCode(text,lang){
+let out='',i=0,n=text.length,q=null,tri=false;
+const lineC=lang==='GDSCRIPT'||lang==='PY'||lang==='CFG'?'#':'//';
+while(i<n){
+const c=text[i],c2=text.substr(i,2),c3=text.substr(i,3);
+if(q){if(tri&&c3===q){out+='   ';i+=3;q=null;tri=false;continue}
+if(!tri&&c==='\\'){out+='  ';i+=2;continue}
+if(!tri&&c===q){out+=' ';i++;q=null;continue}
+out+=c===NL?NL:' ';i++;continue}
+if(c3==='"'||c3==="'"){q=c3;tri=true;out+='   ';i+=3;continue}
+if(c==='"'||c==="'"){q=c;out+=' ';i++;continue}
+if(c2===lineC){while(i<n&&text[i]!==NL){out+=' ';i++}continue}
+if(lang!=='GDSCRIPT'&&lang!=='PY'&&lang!=='CFG'&&c2==='//'){while(i<n&&text[i]!==NL){out+=' ';i++}continue}
+if(lang!=='GDSCRIPT'&&c2==='/*'){const e=text.indexOf('*/',i+2);const seg=text.slice(i,e<0?n:e+2);out+=seg.replace(/[^\n]/g,' ');i=e<0?n:e+2;continue}
+out+=c;i++}
+return out}
+function scan(text,lang){
+const errs=[],warns=[],oks=[];
+if(!text)return{errs,warns,oks:[{line:0,msg:'Файл пуст'}]};
+const L=text.split(NL);
+const clean=stripCode(text,lang).split(NL);
+const st=[];let open=0,line=1;
+for(let i=0;i<clean.length;i++){const s=clean[i];
+for(const ch of s){if(ch===NL){line++;continue}
+if(ch==='('||ch==='['||ch==='{'){st.push({ch,line});open++}
+else if(ch===')'||ch===']'||ch==='}'){
+const want=ch===')'?'(':ch===']'?'[':'{';
+if(!st.length){errs.push({line,msg:'Закрывающая «'+ch+'» без открывающей'})}
+else{const t=st.pop();open--;if(t.ch!==want)errs.push({line,msg:'Скобка не в паре: открыта «'+t.ch+'» на строке '+t.line+', закрыта «'+ch+'»'})}}}}
+if(st.length)errs.push({line:st[st.length-1].line,msg:'Не закрыта «'+st[st.length-1].ch+'»'});
+if(lang==='GDSCRIPT'){
+let mix=0,blockExpect=-1,levels=[0];
+for(let i=0;i<L.length;i++){
+const raw=L[i],t=raw.trim();
+if(!t||t.startsWith('#'))continue;
+const ind=raw.match(/^[ \t]*/)[0];
+if(ind.includes(' ')&&ind.includes('\t')){mix++;if(mix<=3)errs.push({line:i+1,msg:'Смешаны табы и пробелы в отступе — Godot это не примет'})}
+const w=ind.replace(/\t/g,'    ').length;
+if(blockExpect>=0){
+if(w<=blockExpect)errs.push({line:i+1,msg:'После «:» нужен отступ глубже '+blockExpect+' пробелов-эквивалента'});
+blockExpect=-1}
+while(levels.length>1&&w<levels[levels.length-1])levels.pop();
+if(w>levels[levels.length-1]){
+if(levels.length>1&&w!==levels[levels.length-1]+4&&w!==levels[levels.length-1]+2&&w!==levels[levels.length-1]+8)
+warns.push({line:i+1,msg:'Отступ '+w+' не кратен обычному шагу — проверь выравнивание'});
+levels.push(w)}
+else if(w!==levels[levels.length-1])errs.push({line:i+1,msg:'Отступ не совпадает ни с одним открытым уровнем'});
+const code=clean[i].trim();
+if(/:$/.test(code)&&!/^#/.test(code))blockExpect=w}
+if(!mix)oks.push({line:0,msg:'Отступы: только табы или только пробелы, уровни сходятся'});
+const nat=['EditorScript','EditorPlugin','EditorInterface','Node','Resource','Object','Array','Dictionary'];
+for(let i=0;i<L.length;i++){
+const m=L[i].match(/^\s*(?:const|var|class_name)\s+([A-Za-z_]\w*)/);
+if(m&&nat.includes(m[1]))warns.push({line:i+1,msg:'Имя «'+m[1]+'» перекрывает встроенный класс Godot — переименуй'});
+if(/^\s*export\s+(var|const)\b/.test(L[i]))warns.push({line:i+1,msg:'Godot 4: вместо export var нужно @export var'});
+if(/\byield\s*\(/.test(L[i]))warns.push({line:i+1,msg:'Godot 4: yield() заменён на await'});
+if(/\.connect\s*\(\s*["']/.test(L[i])&&/,\s*self\s*,/.test(L[i]))warns.push({line:i+1,msg:'Godot 4: connect через строку и self — нужен Callable'})}
+const names={};
+for(let i=0;i<L.length;i++){const m=L[i].match(/^func\s+([A-Za-z_]\w*)/);
+if(m){if(names[m[1]])errs.push({line:i+1,msg:'Функция «'+m[1]+'» объявлена второй раз (первая на строке '+names[m[1]]+')'});else names[m[1]]=i+1}}
+if(Object.keys(names).length)oks.push({line:0,msg:'Функций: '+Object.keys(names).length+', имена не дублируются'})}
+if(lang==='JSON'){try{JSON.parse(text);oks.push({line:0,msg:'JSON разобран без ошибок'})}catch(e){errs.push({line:0,msg:'JSON: '+String(e.message).slice(0,80)})}}
+if(!errs.length)oks.push({line:0,msg:'Скобки в паре'});
+return{errs,warns,oks}}
+
+/* ---------- карта ---------- */
+function mapText(){const f=F();if(!f||!f.text)return'Файл пуст.';
+const L=f.text.split(NL),rows=[];
+const pats=[/^class_name\s/,/^extends\s/,/^signal\s/,/^const\s/,/^static\s+var\s/,/^var\s/,/^@export/,/^func\s/,/^static\s+func\s/,/^uniform\s/,/^varying\s/,/^void\s/,/^shader_type/,/^render_mode/];
+for(let i=0;i<L.length;i++){const t=L[i].trim();if(!t)continue;
+if(pats.some(p=>p.test(t))){const n=f.text.split(t).length-1;
+rows.push(String(i+1).padStart(5)+' ×'+n+'  '+(t.length>190?t.slice(0,190)+' ⟨…ещё '+(t.length-190)+'⟩':t))}}
+return'ВЕРФЬ · КАРТА ФАЙЛА'+NL+'путь: '+f.path+' · '+langOf(f.path)+' · '+L.length+' строк · '+fmtB(f.text.length)+NL+NL+
+'find = точная подстрока файла, регистр и табы важны. ×N = сколько раз встречается.'+NL+
+'обрезанную строку ⟨…⟩ запроси вырезкой по номерам.'+NL+NL+'## УЗЛЫ ('+rows.length+')'+NL+
+rows.slice(0,700).join(NL)+(rows.length>700?NL+'…ещё '+(rows.length-700):'')}
+function cutRange(){const f=F();if(!f||!f.text)return;const L=f.text.split(NL);
+let a=parseInt($('mapA').value,10)||1,b=parseInt($('mapB').value,10)||Math.min(L.length,a+60);
+a=Math.max(1,Math.min(a,L.length));b=Math.max(a,Math.min(b,L.length));if(b-a>1500)b=a+1500;
+$('mapX').value='ВЕРФЬ · ВЫРЕЗКА '+f.path+' · строки '+a+'–'+b+' · текст без изменений'+NL+'---8<---'+NL+L.slice(a-1,b).join(NL)+NL+'---8<---'}
+
+/* ---------- рендер ---------- */
+function renderFiles(){fpUI();const q=S.ui.fq.toLowerCase();
+const a=S.files.filter(f=>!q||f.path.toLowerCase().includes(q));
+$('fcount').textContent=S.files.length;
+$('filelist').innerHTML=a.length?a.map(f=>{
+const ch=changed(f);
+return '<div class="fcard'+(f.id===S.active?' on':'')+'" data-f="'+f.id+'">'+
+'<div class="fn">'+esc(f.path.split('/').pop())+'</div>'+
+'<div class="fp">'+esc(f.path)+'</div>'+
+'<div class="fm"><span class="lang">'+langOf(f.path)+'</span><span>'+fmtB(f.text.length)+'</span>'+
+'<span>'+liveOps(f)+' прав.</span>'+(ch?'<span class="dot-ch" title="изменён"></span>':'')+'</div>'+
+'<div class="fa"><button class="btn tiny" data-fa="path">ПУТЬ</button><button class="btn tiny" data-fa="dl">ФАЙЛ</button><button class="btn tiny cut" data-fa="del">✕</button></div></div>'}).join('')
+:'<div class="empty">Файлов нет.<br><b>ФАЙЛЫ</b> или <b>+</b></div>';
+const f=F();$('fPath').value=f?f.path:'';fpUI()}
+function renderCode(){const f=F(),box=$('code');
+if(!f){box.innerHTML='';$('drop').hidden=false;$('filepill').textContent='—';$('cmeta').textContent='';return}
+$('drop').hidden=!!f.text;$('filepill').textContent=f.path.split('/').pop();
+const lang=langOf(f.path),rep=scan(f.text,lang);
+const cp=$('checkpill');
+if(!f.text){cp.textContent='пусто';cp.className='pill'}
+else if(rep.errs.length){cp.textContent='ошибок '+rep.errs.length;cp.className='pill bad'}
+else if(rep.warns.length){cp.textContent='замечаний '+rep.warns.length;cp.className='pill warn'}
+else{cp.textContent=lang+' ок';cp.className='pill ok'}
+$('cmeta').textContent=f.text?fmtB(f.text.length)+' · '+f.text.split(NL).length+' строк':'';
+if(!f.text){box.innerHTML='';return}
+const L=f.text.split(NL),cap=Math.min(L.length,5000);
+const touched=new Set();for(const o of f.ops)if(o.status==='ok'&&o.line)touched.add(o.line-1);
+const errLines=new Set(rep.errs.map(e=>e.line-1));
+S.ui.matches=[];
+if(S.ui.search){const q=S.ui.search.toLowerCase();
+for(let i=0;i<L.length;i++){const low=L[i].toLowerCase();let p=0,k;
+while((k=low.indexOf(q,p))>=0){S.ui.matches.push({line:i,col:k});p=k+q.length}}}
+if(S.ui.mi>=S.ui.matches.length)S.ui.mi=Math.max(0,S.ui.matches.length-1);
+const cur=S.ui.matches[S.ui.mi],html=[];
+for(let i=0;i<cap;i++){let t=esc(L[i]);
+if(S.ui.search){const rx=new RegExp(rxEsc(esc(S.ui.search)),'gi');let col=0;
+t=t.replace(rx,m=>{const c=cur&&cur.line===i&&cur.col===col;col+=m.length;return '<mark'+(c?' class="cur"':'')+'>'+m+'</mark>'})}
+const cls='ln'+(errLines.has(i)?' err':touched.has(i)?' hit':'')+(cur&&cur.line===i?' cur':'');
+html.push('<div class="'+cls+'" data-l="'+i+'"><span class="no">'+(i+1)+'</span><span class="tx">'+(t||' ')+'</span></div>')}
+if(L.length>cap)html.push('<div class="ln"><span class="no">…</span><span class="tx">первые '+cap+' из '+L.length+' строк</span></div>');
+box.innerHTML=html.join('');
+$('sInfo').textContent=(S.ui.matches.length?S.ui.mi+1:0)+'/'+S.ui.matches.length;
+const jump=S.ui.errLine>=0?S.ui.errLine:(cur?cur.line:-1);
+if(jump>=0){const el=box.querySelector('.ln[data-l="'+jump+'"]');if(el)el.scrollIntoView({block:'center'});S.ui.errLine=-1}}
+function renderJrn(){const f=F(),box=$('jrnbody');
+if(!f||!f.text){box.innerHTML='<div class="empty">Файл пуст.</div>';return}
+const act=f.ops.filter(o=>o.status==='ok');
+if(!act.length){box.innerHTML='<div class="empty">Правок нет.<br><b>+ ПРАВКА</b> — и здесь будет участок «до / после».</div>';return}
+box.innerHTML=act.map(o=>'<div class="hunk"><div class="hh"><span class="tag t-'+o.type+'">'+o.type.toUpperCase()+'</span> '+
+esc(o.name)+'<span class="st"><span class="tag s-ok">СТРОКА '+o.line+'</span></span></div>'+
+'<pre class="b">− '+esc(String(o.before||'').trim())+'</pre><pre class="a">+ '+esc(String(o.after||'').trim())+'</pre></div>').join('')}
+function renderChk(){const f=F(),box=$('chkbody');
+if(!f||!f.text){box.innerHTML='<div class="empty">Файл пуст.</div>';return}
+const r=scan(f.text,langOf(f.path)),rows=[];
+r.errs.forEach(e=>rows.push('<div class="chk e" data-line="'+e.line+'"><span class="cl">'+(e.line||'—')+'</span><span class="cm">'+esc(e.msg)+'</span></div>'));
+r.warns.forEach(e=>rows.push('<div class="chk w" data-line="'+e.line+'"><span class="cl">'+(e.line||'—')+'</span><span class="cm">'+esc(e.msg)+'</span></div>'));
+r.oks.forEach(e=>rows.push('<div class="chk i"><span class="cl">✓</span><span class="cm">'+esc(e.msg)+'</span></div>'));
+box.innerHTML=rows.join('')||'<div class="empty">Нечего проверять.</div>'}
+function visibleOps(){const f=F();if(!f)return[];
+let a=f.ops.slice();
+if(S.ui.q){const q=S.ui.q.toLowerCase();a=a.filter(o=>(o.name+' '+(o.before||'')+' '+(o.after||'')).toLowerCase().includes(q))}
+if(S.ui.filter==='live')a=a.filter(o=>o.status==='ok');
+if(S.ui.filter==='rev')a=a.filter(o=>o.status!=='ok');
+if(S.ui.sort==='name')a.sort((x,y)=>x.name.localeCompare(y.name,'ru'));
+if(S.ui.sort==='type')a.sort((x,y)=>x.type.localeCompare(y.type));
+return a}
+function renderOps(){const f=F(),list=$('oplist'),a=visibleOps();
+$('ocount').textContent=f?f.ops.length:0;
+const total=S.files.reduce((s,x)=>s+liveOps(x),0);
+$('statpill').innerHTML='правок <b>'+total+'</b>';
+list.innerHTML=a.length?a.map(o=>{
+const tn={replace:'ЗАМЕНА',insert:'ЯКОРЬ',range:'СТРОКИ',append:'КРАЙ',delete:'ВЫРЕЗ'}[o.type]||o.type;
+const st=o.status==='ok'?'<span class="tag s-ok">В ФАЙЛЕ</span>':'<span class="tag s-rev">ОТКАЧЕНА</span>';
+const snip=(o.before||'')+'  →  '+(o.after||'');
+return '<div class="ocard'+(S.ui.sel.has(o.id)?' sel':'')+(o.status==='ok'?'':' rev')+'" draggable="true" data-id="'+o.id+'">'+
+'<div class="orow"><input type="checkbox" data-act="sel" '+(S.ui.sel.has(o.id)?'checked':'')+'>'+
+'<span class="oname">'+esc(o.name)+'</span><span class="tag t-'+o.type+'">'+tn+'</span>'+st+'</div>'+
+'<div class="osnip">'+esc(snip.slice(0,220))+'</div>'+
+'<div class="ometa"><span>строка '+(o.line||'—')+'</span>'+(o.count>1?'<span>совп. '+o.count+'</span>':'')+'<span>#'+(f.ops.indexOf(o)+1)+'</span></div>'+
+'<div class="oacts"><button class="btn tiny" data-act="edit">ОТКРЫТЬ</button>'+
+'<button class="btn tiny weld" data-act="rev">ОТКАТИТЬ</button>'+
+'<button class="btn tiny" data-act="jump">К СТРОКЕ</button>'+
+'<button class="btn tiny cut" data-act="del">✕</button></div></div>'}).join('')
+:'<div class="empty">'+(f&&f.ops.length?'Под фильтр ничего не попало.':'Журнал пуст. Правки применяются прямо в текст, здесь только история с откатом.')+'</div>';
+$('bulkInfo').textContent='выбрано '+S.ui.sel.size}
+function refresh(){renderFiles();renderOps();
+if(S.ui.tab==='code')renderCode();else if(S.ui.tab==='jrn')renderJrn();else renderChk();
+save()}
+function setTab(t){S.ui.tab=t;
+document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
+$('codebody').hidden=t!=='code';$('searchrow').hidden=t!=='code';
+$('jrnbody').hidden=t!=='jrn';$('chkbody').hidden=t!=='chk';
+if(t==='code')renderCode();else if(t==='jrn')renderJrn();else renderChk()}
+
+/* ---------- загрузка ---------- */
+function addText(path,text){path=autoPath(path,text==null?null:String(text).length)||path;const t=String(text).replace(/\r\n?/g,NL);
+const ex=S.files.find(f=>f.path===normPath(path));
+if(ex){ex.orig=t;ex.text=t;ex.ops=[];ex.undo=[];S.active=ex.id;refresh();toast('Файл перезагружен: '+ex.path,'good');return}
+newFile(path,t);refresh();toast('В доке: '+normPath(path),'good')}
+/* ---------- автопуть по папке проекта ---------- */
+const FOLDER={name:'',files:0,hasRoot:false,map:new Map()};
+let FPATH=false;
+try{FPATH=localStorage.getItem('verf_gd_autopath')==='1'}catch(e){}
+const FPSKIP=/^(\.godot|\.git|\.import|node_modules|__pycache__|\.vscode|\.idea|addons)$/i;
+const FPEXT=/\.(gd|gdshader|shader|glsl|tres|tscn|cfg|godot|cs|json|txt|md|uid)$/i;
+function fpSave(){try{localStorage.setItem('verf_gd_autopath',FPATH?'1':'0')}catch(e){}}
+function fpUI(){const c=$('fpAuto'),i=$('fpInfo'),b=$('fpPick');if(!c)return;
+c.checked=FPATH;
+if(!FOLDER.files){i.textContent=FPATH?'укажи папку проекта → ПАПКА':'папка не указана';i.className='';b.classList.remove('seal')}
+else{i.textContent=FOLDER.name+' · '+FOLDER.files+' файл.'+(FOLDER.hasRoot?'':' · префикс '+FOLDER.name+'/');i.className='on';b.classList.add('seal')}}
+function indexEntries(root,list){
+let cut=0,prefix='';
+const gi=list.findIndex(f=>f.path==='project.godot');
+if(gi>=0)cut=0;
+else{const g2=list.find(f=>/(^|\/)project\.godot$/.test(f.path));
+if(g2){const seg=g2.path.split('/');cut=seg.length-1;root=seg[0]}else prefix=root+'/';}
+const map=new Map();let n=0;
+for(const f of list){
+const seg=f.path.split('/');
+if(seg.some(s=>FPSKIP.test(s)))continue;
+const rel=prefix+seg.slice(cut).join('/');
+if(!rel||!FPEXT.test(rel))continue;
+const k=seg[seg.length-1].toLowerCase();
+let a=map.get(k);if(!a){a=[];map.set(k,a)}
+a.push({path:rel,size:f.size});n++}
+FOLDER.name=root;FOLDER.files=n;FOLDER.hasRoot=gi>=0||cut>0;FOLDER.map=map;fpUI();
+toast('Папка: '+root+' · '+n+' файлов'+(FOLDER.hasRoot?'':' · project.godot не найден'),FOLDER.hasRoot?'good':'bad')}
+function indexFiles(fs){
+const list=[];let root='';
+for(const f of fs){const rp=f.webkitRelativePath||'';
+if(rp&&!root)root=rp.split('/')[0];
+list.push({path:rp?rp.split('/').slice(1).join('/'):f.name,size:f.size})}
+indexEntries(root||'папка',list)}
+async function indexHandle(dir){
+const list=[];
+async function walk(h,pre){for await(const e of h.values()){
+if(e.kind==='directory'){if(!FPSKIP.test(e.name))await walk(e,pre+e.name+'/')}
+else list.push({path:pre+e.name,size:(await e.getFile()).size})}}
+await walk(dir,'');indexEntries(dir.name,list)}
+function autoPath(name,size){
+if(!FPATH||!FOLDER.map.size)return null;
+const base=String(name).split(/[\\/]/).pop();
+let hits=FOLDER.map.get(base.toLowerCase());
+if(!hits||!hits.length)return null;
+if(size!=null){const ex=hits.filter(h=>h.size===size);if(ex.length)hits=ex}
+if(hits.length===1)return 'res://'+hits[0].path;
+const srt=hits.slice().sort((a,b)=>a.path.split('/').length-b.path.split('/').length);
+const f=F();
+toast('«'+base+'» встречается '+hits.length+' раз — взял '+srt[0].path,'bad',{label:'ВЫБРАТЬ',fn:()=>{
+const ans=prompt('Несколько совпадений. Впиши нужный путь:\n'+srt.map((h,i)=>(i+1)+') '+h.path).join('\n'),'res://'+srt[0].path);
+if(ans&&f){f.path=normPath(ans);refresh()}}});
+return 'res://'+srt[0].path}
+async function pickFolder(){
+if(window.showDirectoryPicker&&location.protocol!=='file:'){
+try{const h=await window.showDirectoryPicker({mode:'read'});await indexHandle(h);return}
+catch(e){if(e&&e.name==='AbortError')return}}
+$('folderInput').click()}
+$('folderInput').addEventListener('change',e=>{const fs=[...e.target.files];if(fs.length)indexFiles(fs);e.target.value=''});
+$('fpPick').onclick=pickFolder;
+$('fpAuto').addEventListener('change',e=>{FPATH=e.target.checked;fpSave();fpUI();
+if(FPATH&&!FOLDER.files)toast('Автопуть включён — укажи папку проекта кнопкой ПАПКА','bad')});
+$('fileInput').addEventListener('change',e=>{const fs=[...e.target.files];if(!fs.length)return;
+let left=fs.length;fs.forEach(f=>{const r=new FileReader();
+r.onload=()=>{addText(f.name,r.result);if(--left===0)toast(fs.length+' файл(ов) загружено','good')};
+r.onerror=()=>{toast('Не читается: '+f.name,'bad');if(--left===0)refresh()};r.readAsText(f)});e.target.value=''});
+$('bLoad').onclick=()=>$('fileInput').click();
+$('dropPick').onclick=()=>$('fileInput').click();
+['dragenter','dragover'].forEach(ev=>$('codebody').addEventListener(ev,e=>{e.preventDefault();$('drop').hidden=false}));
+$('codebody').addEventListener('dragleave',e=>{const f=F();if(e.target===$('codebody')&&f&&f.text)$('drop').hidden=true});
+$('codebody').addEventListener('drop',e=>{e.preventDefault();
+const ents=[];try{for(const it of[...(e.dataTransfer.items||[])]){if(it.kind!=='file')continue;
+const en=it.webkitGetAsEntry&&it.webkitGetAsEntry();if(en&&en.isDirectory)ents.push(en)}}catch(_){}
+if(ents.length){(async()=>{const list=[];
+const walk=(en,pre)=>new Promise(res=>{if(en.isFile){en.file(f=>{list.push({path:pre+en.name,size:f.size});res()},()=>res());return}
+const rd=en.createReader(),next=()=>rd.readEntries(async batch=>{
+if(!batch.length){res();return}
+for(const c of batch)await walk(c,pre+en.name+'/');next()},()=>res());next()});
+for(const en of ents)await walk(en,'');
+if(list.length)indexEntries(ents[0].name,list)})();return}
+const fs=[...(e.dataTransfer.files||[])];
+if(fs.length)fs.forEach(f=>{const r=new FileReader();r.onload=()=>addText(f.name,r.result);r.readAsText(f)});
+else{const f=F();if(f&&f.text)$('drop').hidden=true}});
+window.addEventListener('dragover',e=>e.preventDefault());
+window.addEventListener('drop',e=>e.preventDefault());
+$('bPaste').onclick=()=>{$('pasteModal').hidden=false;$('pastePath').focus()};
+$('pasteCancel').onclick=()=>$('pasteModal').hidden=true;
+$('pasteOk').onclick=()=>{const t=$('pasteArea').value,p=$('pastePath').value.trim()||'res://file.gd';
+if(!t.trim()){toast('Пусто — вставь содержимое','bad');return}
+addText(p,t);$('pasteModal').hidden=true;$('pasteArea').value='';$('pastePath').value=''};
+$('bNewFile').onclick=()=>{const p=prompt('Путь нового файла:','res://verf/new.gd');if(!p)return;newFile(p,'');refresh()};
+$('fSearch').addEventListener('input',e=>{S.ui.fq=e.target.value;renderFiles()});
+$('fPath').addEventListener('change',e=>{const f=F();if(!f)return;f.path=normPath(e.target.value);
+if(FPATH&&f.path!==autoPath(f.path.split('/').pop(),f.text.length)){FPATH=false;fpSave();fpUI();toast('Автопуть выключен — путь задан вручную')}
+refresh()});
+$('filelist').addEventListener('click',e=>{
+const card=e.target.closest('.fcard');if(!card)return;const id=card.dataset.f;
+const f=S.files.find(x=>x.id===id);if(!f)return;
+const act=e.target.dataset.fa;
+if(act==='path'){const p=prompt('Путь для payload:',f.path);if(p){f.path=normPath(p);refresh()}return}
+if(act==='dl'){const b=new Blob([f.text],{type:'text/plain;charset=utf-8'}),a=document.createElement('a');
+a.href=URL.createObjectURL(b);a.download=f.path.split('/').pop();document.body.appendChild(a);a.click();a.remove();
+setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast('Файл скачан','good');return}
+if(act==='del'){const i=S.files.indexOf(f);S.files.splice(i,1);
+if(S.active===id)S.active=(S.files[0]||{}).id||null;
+S.ui.sel.clear();refresh();
+toast('Файл убран из дока','',{label:'ВЕРНУТЬ',fn:()=>{S.files.splice(i,0,f);S.active=f.id;refresh()}});return}
+if(id!==S.active){S.active=id;S.ui.sel.clear();S.ui.search='';$('cSearch').value='';S.ui.mi=0;refresh()}});
+
+/* ---------- поиск и вкладки ---------- */
+let sd;
+$('cSearch').addEventListener('input',e=>{clearTimeout(sd);sd=setTimeout(()=>{S.ui.search=e.target.value;S.ui.mi=0;renderCode()},140)});
+$('sNext').onclick=()=>{if(!S.ui.matches.length)return;S.ui.mi=(S.ui.mi+1)%S.ui.matches.length;renderCode()};
+$('sPrev').onclick=()=>{if(!S.ui.matches.length)return;S.ui.mi=(S.ui.mi-1+S.ui.matches.length)%S.ui.matches.length;renderCode()};
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
+document.querySelectorAll('[data-pane]').forEach(b=>b.onclick=()=>{
+S.ui.pane=b.dataset.pane;
+document.querySelectorAll('[data-pane]').forEach(x=>x.classList.toggle('pri',x===b));
+$('codepane').classList.toggle('hide-m',S.ui.pane!=='code');
+$('oppane').classList.toggle('hide-m',S.ui.pane!=='ops')});
+$('chkbody').addEventListener('click',e=>{const c=e.target.closest('[data-line]');if(!c)return;
+const n=parseInt(c.dataset.line,10)||0;if(n<1)return;S.ui.errLine=n-1;setTab('code')});
+$('bReset').onclick=resetFile;
+$('bMap').onclick=()=>{const f=F();if(!f||!f.text){toast('Файл пуст','bad');return}
+$('mapTitle').textContent='Карта · '+f.path.split('/').pop();$('mapX').value=mapText();$('mapModal').hidden=false};
+$('mapClose').onclick=()=>$('mapModal').hidden=true;
+$('mapAll').onclick=()=>{$('mapX').value=mapText()};
+$('mapCut').onclick=cutRange;
+$('mapCopy').onclick=async()=>{const t=$('mapX');try{await navigator.clipboard.writeText(t.value);toast('Скопировано','good')}
+catch(e){t.focus();t.select();try{document.execCommand('copy');toast('Скопировано','good')}catch(_){toast('Буфер недоступен — Ctrl+C','bad')}}};
+$('mapDl').onclick=()=>{const f=F(),b=new Blob([$('mapX').value],{type:'text/plain;charset=utf-8'}),a=document.createElement('a');
+a.href=URL.createObjectURL(b);a.download=(f?f.path.split('/').pop():'file')+'-карта.txt';
+document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)};
+
+/* ---------- журнал ---------- */
+$('oSearch').addEventListener('input',e=>{S.ui.q=e.target.value;renderOps()});
+$('oFilter').onchange=e=>{S.ui.filter=e.target.value;renderOps()};
+$('oSort').onchange=e=>{S.ui.sort=e.target.value;renderOps()};
+$('bUndo').onclick=undoLast;
+$('bAll').onclick=()=>{const a=visibleOps(),all=a.length&&a.every(o=>S.ui.sel.has(o.id));
+a.forEach(o=>all?S.ui.sel.delete(o.id):S.ui.sel.add(o.id));renderOps()};
+$('bDelOps').onclick=()=>{const f=F();if(!f||!S.ui.sel.size){toast('Ничего не выбрано','bad');return}
+const n=S.ui.sel.size,backup=f.ops.slice();
+f.ops=f.ops.filter(o=>!S.ui.sel.has(o.id));S.ui.sel.clear();refresh();
+toast(n+' записей убрано из журнала (текст не тронут)','',{label:'ВЕРНУТЬ',fn:()=>{f.ops=backup;refresh()}})};
+$('oplist').addEventListener('click',e=>{
+const card=e.target.closest('.ocard');if(!card)return;const f=F();const o=f.ops.find(x=>x.id===card.dataset.id);if(!o)return;
+const act=e.target.dataset.act;if(!act)return;
+if(act==='sel'){S.ui.sel.has(o.id)?S.ui.sel.delete(o.id):S.ui.sel.add(o.id);renderOps();return}
+if(act==='edit'){openDrawer(o);return}
+if(act==='rev'){revertOp(o.id);return}
+if(act==='jump'){S.ui.errLine=Math.max(0,(o.line||1)-1);setTab('code');return}
+if(act==='del'){const backup=f.ops.slice();f.ops=f.ops.filter(x=>x.id!==o.id);S.ui.sel.delete(o.id);refresh();
+toast('Запись убрана (текст не тронут)','',{label:'ВЕРНУТЬ',fn:()=>{f.ops=backup;refresh()}})}});
+$('oplist').addEventListener('dragstart',e=>{const c=e.target.closest('.ocard');if(!c)return;dragId=c.dataset.id;c.classList.add('drag');e.dataTransfer.effectAllowed='move'});
+$('oplist').addEventListener('dragend',()=>{document.querySelectorAll('.ocard').forEach(c=>c.classList.remove('drag','over'));dragId=null});
+$('oplist').addEventListener('dragover',e=>{e.preventDefault();const c=e.target.closest('.ocard');
+document.querySelectorAll('.ocard').forEach(x=>x.classList.remove('over'));if(c&&c.dataset.id!==dragId)c.classList.add('over')});
+$('oplist').addEventListener('drop',e=>{e.preventDefault();const c=e.target.closest('.ocard');if(!c||!dragId)return;
+const f=F(),from=f.ops.findIndex(x=>x.id===dragId),to=f.ops.findIndex(x=>x.id===c.dataset.id);
+if(from<0||to<0||from===to)return;const[m]=f.ops.splice(from,1);f.ops.splice(to,0,m);refresh()});
+$('bNewOp').onclick=()=>openDrawer(null);
+
+/* ---------- ящик правки ---------- */
+function anchorsOf(text){const out=[],seen=new Set();
+const pats=[/^func\s+[A-Za-z_]\w*[^\n]{0,50}/m,/^static\s+func\s+[A-Za-z_]\w*[^\n]{0,50}/m,/^const\s+[A-Za-z_]\w*[^\n]{0,40}/m,
+/^var\s+[A-Za-z_]\w*[^\n]{0,40}/m,/^class_name\s+[^\n]{0,40}/m,/^uniform\s+[^\n]{0,50}/m,/^void\s+\w+[^\n]{0,40}/m];
+for(const rx of pats){const g=new RegExp(rx.source,'gm');let m,n=0;
+while((m=g.exec(text))&&n<3){const v=m[0].trim();if(v&&!seen.has(v)){seen.add(v);out.push(v);n++}
+if(m.index===g.lastIndex)g.lastIndex++}}
+return out.slice(0,10)}
+function openDrawer(o){const f=F();if(!f){toast('Сначала загрузи файл','bad');return}
+if(!f.text&&(!o||o.type!=='append')){toast('Файл пуст — править нечего','bad');return}
+editing=o?o.id:null;
+draft=o?{id:o.id,name:o.name,type:o.type,find:'',repl:'',a:o.line||1,b:o.line||1,anchor:'before',pos:'end',flags:{all:false,regex:false,case:true},review:true}
+:{id:uid(),name:'',type:'replace',find:'',repl:'',a:1,b:1,anchor:'before',pos:'end',flags:{all:false,regex:false,case:true}};
+$('dTitle').textContent=o?'Правка из журнала':'Новая правка';
+$('fName').value=draft.name;$('fFind').value='';$('fRepl').value='';
+$('fA').value=draft.a;$('fB').value=draft.b;
+$('fAll').checked=false;$('fRegex').checked=false;$('fCase').checked=true;
+setType(draft.type);setAnchor('before');setPos('end');
+$('dRevert').hidden=!o||o.status!=='ok';
+if(o){$('matchbox').innerHTML='<b>Запись журнала.</b> Правка уже в файле, строка '+(o.line||'—')+
+'. Можно откатить её кнопкой снизу или сделать новую правку поверх.'+NL+NL+'− '+esc(String(o.before||'').slice(0,300))+NL+'+ '+esc(String(o.after||'').slice(0,300))}
+const an=anchorsOf(f.text);
+$('anchors').innerHTML=an.length?'<span class="mini" style="width:100%">якоря в файле:</span>'+an.map(a=>'<button type="button" data-anch="'+esc(a)+'">'+esc(a.slice(0,44))+'</button>').join(''):'';
+$('drawer').classList.add('open');$('scrim').classList.add('on');
+if(!o){checkDraft();setTimeout(()=>$('fName').focus(),120)}}
+function closeDrawer(){$('drawer').classList.remove('open');$('scrim').classList.remove('on');draft=null;editing=null}
+function setType(t){draft.type=t;
+document.querySelectorAll('#segType button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+const needFind=t==='replace'||t==='insert',needRange=t==='range'||t==='delete',needRepl=t!=='delete';
+$('wrapFind').hidden=!needFind;$('wrapFlags').hidden=!needFind;
+$('wrapRange').hidden=!needRange;$('wrapRepl').hidden=!needRepl;
+$('wrapAnchor').hidden=t!=='insert';$('wrapPos').hidden=t!=='append';
+$('lblFind').textContent=t==='insert'?'якорь — текст, у которого вставляем':'найти — точный текст из файла';
+$('lblRepl').textContent=t==='range'?'новый текст для этих строк':t==='append'?'что добавить':t==='insert'?'что вставить':'заменить на';
+$('typeHint').textContent={replace:'Точечная замена найденного фрагмента прямо в тексте.',
+insert:'Вставка рядом с якорем, сам якорь остаётся.',
+range:'Замена блока строк по номерам — удобно, когда фрагмент длинный.',
+append:'Добавление в начало или конец файла без поиска.',
+delete:'Вырезание блока строк по номерам.'}[t];
+checkDraft()}
+function setAnchor(a){draft.anchor=a;document.querySelectorAll('#segAnchor button').forEach(b=>b.classList.toggle('on',b.dataset.a===a));checkDraft()}
+function setPos(v){draft.pos=v;document.querySelectorAll('#segPos button').forEach(b=>b.classList.toggle('on',b.dataset.p===v));checkDraft()}
+document.querySelectorAll('#segType button').forEach(b=>b.onclick=()=>setType(b.dataset.t));
+document.querySelectorAll('#segAnchor button').forEach(b=>b.onclick=()=>setAnchor(b.dataset.a));
+document.querySelectorAll('#segPos button').forEach(b=>b.onclick=()=>setPos(b.dataset.p));
+$('anchors').addEventListener('click',e=>{const b=e.target.closest('[data-anch]');if(!b)return;
+draft.find=b.dataset.anch;$('fFind').value=draft.find;checkDraft()});
+['fName','fFind','fRepl'].forEach(id=>$(id).addEventListener('input',()=>{
+draft.name=$('fName').value;draft.find=$('fFind').value;draft.repl=$('fRepl').value;checkDraft()}));
+['fA','fB'].forEach(id=>$(id).addEventListener('input',()=>{draft.a=parseInt($(id).value,10)||1;draft.b=parseInt($('fB').value,10)||draft.a;checkDraft()}));
+['fAll','fRegex','fCase'].forEach(id=>$(id).addEventListener('change',()=>{
+draft.flags={all:$('fAll').checked,regex:$('fRegex').checked,case:$('fCase').checked};checkDraft()}));
+function checkDraft(){const box=$('matchbox'),f=F();if(!f||!draft||draft.review)return;
+if(!f.text&&draft.type!=='append'){box.innerHTML='<span class="bad">Файл пуст.</span> Добавлять можно только «В КРАЙ».';return}
+const r=applyOp(f.text,draft);
+if(r.status==='miss'){box.innerHTML='<span class="bad">Не найдено.</span> Фрагмент должен совпадать посимвольно — табы, пробелы и кавычки тоже.'+(r.err?' Проверь regex.':'');return}
+const L=f.text.split(NL);
+box.innerHTML='<span class="ok">Совпадений: '+r.count+'</span> · первая на строке <b>'+r.line+'</b>'+
+(r.status==='multi'?' · без флага «все» тронется только первое':'')+NL+NL+
+'− '+esc(String(r.before||'').slice(0,420))+NL+'+ '+esc(String(r.after||'').slice(0,420))+NL+NL+
+'было '+L.length+' строк → станет '+r.text.split(NL).length}
+$('dApply').onclick=()=>{const f=F();if(!draft||!f)return;
+if(draft.review){toast('Это запись журнала. Сделай новую правку или откати эту.','bad');return}
+if(!draft.name.trim())draft.name=(draft.type==='range'||draft.type==='delete')?('строки '+draft.a+'–'+draft.b):(draft.find||draft.repl||'правка').slice(0,40);
+if((draft.type==='replace'||draft.type==='insert')&&!draft.find.trim()){toast('Нечего искать','bad');return}
+if(draft.type!=='delete'&&!String(draft.repl).length&&draft.type!=='range'){toast('Пустая вставка','bad');return}
+const r=commit(draft);
+if(!r||r.status==='miss'){toast('Не найдено — файл не тронут','bad');return}
+closeDrawer();
+toast(r.status==='multi'?'Применено · совпадений '+r.count+', тронуто первое':'Применено в файл · строка '+r.line,'good')};
+$('dCancel').onclick=closeDrawer;$('dClose').onclick=closeDrawer;$('scrim').onclick=closeDrawer;
+$('dRevert').onclick=()=>{if(editing)revertOp(editing);closeDrawer()};
+
+/* ---------- экспорт ---------- */
+function buildPayload(only){const list=only?[F()].filter(Boolean):S.files.filter(changed);
+if(!list.length)return'';
+return list.map(f=>'=== FILE: '+f.path+NL+f.text).join(NL)+NL}
+function openExport(){const list=S.files.filter(changed);
+if(!list.length){toast('Нет изменённых файлов','bad');return}
+const t=buildPayload(false);
+if(/^=== FILE:/m.test(t.replace(/^=== FILE:[^\n]*\n/g,''))){toast('Внимание: внутри кода есть строка «=== FILE:» — install.gd может разрезать неверно','bad')}
+$('expInfo').textContent=list.length+' файл(ов) · '+fmtB(t.length)+' · '+list.map(f=>f.path.split('/').pop()).join(', ');
+$('expX').value=t;$('expModal').hidden=false}
+$('bExport').onclick=openExport;
+$('expClose').onclick=()=>$('expModal').hidden=true;
+$('expOne').onclick=()=>{const f=F();if(!f)return;$('expX').value=buildPayload(true);
+$('expInfo').textContent='только '+f.path+' · '+fmtB($('expX').value.length)};
+$('expDl').onclick=()=>{const b=new Blob([$('expX').value],{type:'text/plain;charset=utf-8'}),a=document.createElement('a');
+a.href=URL.createObjectURL(b);a.download='payload.txt';document.body.appendChild(a);a.click();a.remove();
+setTimeout(()=>URL.revokeObjectURL(a.href),5000);toast('payload.txt скачан','good')};
+$('expCopy').onclick=async()=>{const t=$('expX');try{await navigator.clipboard.writeText(t.value);toast('payload в буфере','good')}
+catch(e){t.focus();t.select();try{document.execCommand('copy');toast('payload в буфере','good')}catch(_){toast('Буфер недоступен — забери файлом','bad')}}};
+
+/* ---------- клавиши ---------- */
+addEventListener('keydown',e=>{const mod=e.ctrlKey||e.metaKey,k=e.key.toLowerCase();
+if(mod&&k==='f'){e.preventDefault();setTab('code');$('cSearch').focus()}
+if(mod&&k==='z'){e.preventDefault();undoLast()}
+if(mod&&k==='s'){e.preventDefault();openExport()}
+if(mod&&k==='e'){e.preventDefault();openDrawer(null)}
+if(e.key==='Escape'){
+if(!$('pasteModal').hidden)$('pasteModal').hidden=true;
+else if(!$('mapModal').hidden)$('mapModal').hidden=true;
+else if(!$('expModal').hidden)$('expModal').hidden=true;
+else if($('drawer').classList.contains('open'))closeDrawer()}
+if(e.key==='Enter'&&document.activeElement===$('cSearch')){e.preventDefault();$('sNext').click()}});
+[$('pasteModal'),$('mapModal'),$('expModal')].forEach(m=>m.addEventListener('click',e=>{if(e.target===m)m.hidden=true}));
+
+/* ---------- старт ---------- */
+const DEMO_GD=['extends Node3D','','const CELL: float = 0.6','const CACHE_FILE: String = "user://verf_room_cache.res"','','var placed: Array = []','var _uid: int = 0','','func _ready() -> void:','\tname = "Editor"','\tprint("док готов")','','func _spawn(sd: String) -> Dictionary:','\tvar inst := Node3D.new()','\tadd_child(inst)','\t_uid += 1','\tinst.name = "Room_" + sd + "_" + str(_uid)','\tvar rec := {"uid": _uid, "seed": sd, "node": inst}','\tplaced.append(rec)','\treturn rec','','func _drop(p: Dictionary) -> void:','\tvar i := placed.find(p)','\tif i >= 0:','\t\tplaced.remove_at(i)','\tvar n: Node = p["node"]','\tif is_instance_valid(n):','\t\tn.queue_free()',''].join(NL);
+const DEMO_SH=['// verf hull v7','shader_type spatial;','render_mode unshaded, cull_disabled, world_vertex_coords;','','uniform vec3 core_col = vec3(1.0, 0.188, 0.275);','uniform float shell = 0.8;','','varying vec3 v_pw;','','void vertex() {','\tv_pw = VERTEX;','}','','void fragment() {','\tALBEDO = core_col * shell;','}',''].join(NL);
+restore();
+S.files.forEach(f=>{f.undo=f.undo||[];f.ops=f.ops||[]});
+fpUI();
+if(FPATH)setTimeout(()=>toast(FOLDER.files?'Автопуть включён':'Автопуть включён — укажи папку проекта кнопкой ПАПКА',FOLDER.files?'good':'bad'),1400);
+refresh();
+setTimeout(()=>toast('Правки применяются прямо в файл. PAYLOAD отдаёт готовый payload.txt под install.gd'),900);
+</script>
+</body>
+</html>

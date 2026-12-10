@@ -56,7 +56,7 @@ var collars_on: bool = true
 var joints: Array = []
 var _cells_hash: Dictionary = {}
 var bloom_val: float = 0.0
-var bloom_thr: float = 0.45
+var bloom_thr: float = 0.20
 var _col_hull_mi: MeshInstance3D
 var _col_hull_im: ImmediateMesh
 var _col_hull_mat: ShaderMaterial
