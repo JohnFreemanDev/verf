@@ -65,8 +65,8 @@ void fragment() {
 		float fx = fwg.x * st;
 		float fz = fwg.y * st;
 		// fade by derivative ALONG the line's length, not across it
-		float fade_x = 1.0 - smoothstep(0.25, 0.7, fwg.y * 6.0);
-		float fade_z = 1.0 - smoothstep(0.25, 0.7, fwg.x * 6.0);
+		float fade_x = 1.0 - smoothstep(0.25, 0.7, fwg.y * 1.0);
+		float fade_z = 1.0 - smoothstep(0.25, 0.7, fwg.x * 1.0);
 		float lx = (1.0 - min(dx / (max(grid_px, 0.1) * fx), 1.0)) * fade_x;
 		float lz = (1.0 - min(dz / (max(grid_px, 0.1) * fz), 1.0)) * fade_z;
 		float grid = max(lx, lz);
