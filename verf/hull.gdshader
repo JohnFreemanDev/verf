@@ -1,4 +1,4 @@
-// verf hull v36 · ridge strip only (cool core color back); grid returns to stable ribbons
+// verf hull v40 · grid width from smooth-coordinate derivatives (no phase dashes)
 shader_type spatial;
 render_mode unshaded, cull_disabled, specular_disabled, ambient_light_disabled, shadows_disabled, world_vertex_coords;
 
@@ -16,8 +16,9 @@ uniform float gamma_out = 1.0;
 uniform float ridge_gain = 1.7;
 uniform float ridge_y0 = 0.015;
 uniform float ridge_y1 = 0.06;
-uniform float tex_on = 0.0;
+uniform float tex_on = 1.0;
 uniform float tex_step = 0.6;
+uniform float grid_px = 1.2;
 uniform float grid_gain = 1.0;
 
 varying vec3 v_nw;
@@ -66,11 +67,18 @@ void fragment() {
 	col += glow_col * (ridge * ridge_gain * 0.25 * fog);
 
 	if (tex_on > 0.5 && upface > 0.5 && v_pw.y < ridge_y0) {
-		vec2 g2 = v_pw.xz / max(tex_step, 0.01);
-		vec2 fw2 = max(fwidth(g2), vec2(1e-5));
-		float gfade = 1.0 - smoothstep(0.25, 0.7, max(fw2.x, fw2.y));
-		vec2 gr2 = abs(fract(g2) - 0.5) / fw2;
-		float grid = (1.0 - min(min(gr2.x, gr2.y) / 1.2, 1.0)) * gfade;
+		float st = max(tex_step, 0.01);
+		vec2 g2 = v_pw.xz / st;
+		vec2 fwg = max(fwidth(g2), vec2(1e-5));
+		float dx = abs(fract(g2.x) - 0.5) * st;
+		float dz = abs(fract(g2.y) - 0.5) * st;
+		float fx = fwg.x * st;
+		float fz = fwg.y * st;
+		float fade_x = 1.0 - smoothstep(0.25, 0.7, fwg.x * 6.0);
+		float fade_z = 1.0 - smoothstep(0.25, 0.7, fwg.y * 6.0);
+		float lx = (1.0 - min(dx / (max(grid_px, 0.1) * fx), 1.0)) * fade_x;
+		float lz = (1.0 - min(dz / (max(grid_px, 0.1) * fz), 1.0)) * fade_z;
+		float grid = max(lx, lz);
 		col = mix(col, core_col * grid_gain * fog, grid * 0.85);
 	}
 

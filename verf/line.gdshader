@@ -1,4 +1,4 @@
-// verf line v118 · only floor contour ribbons suppressed; grid + decals draw whole
+// verf line v122 · suppression lattice phase aligned to grid half-shift (no duplicate grid ribbons)
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -21,10 +21,12 @@ uniform float width_scale = 1.0;
 uniform float gain = 1.0;
 uniform float col_ceil = 0.50;
 uniform float aa_px = 1.0;
+uniform float grid_lattice = 0.6;
 
 varying float v_side;
 varying float v_core_px;
 varying float v_quad_px;
+varying float v_ongrid;
 varying float v_a;
 varying float v_halo;
 varying vec3 v_cc;
@@ -81,7 +83,7 @@ void vertex() {
 	float dpl = length(dperp);
 	vec3 ns;
 	if (dpl > 1e-4) { ns = cross(f, dperp / dpl); }
-	else { ns = unit_or(cross(f, up), unit_or(cross(f, right), right)); }
+	else { ns = nrm; }
 	vec3 dir = ns;
 
 	float focal = max(res.y, 1.0) * 0.5 * abs(PROJECTION_MATRIX[1][1]);
@@ -98,8 +100,13 @@ void vertex() {
 	float hw = quad_px / den;
 	if (debug_flat > 0.5) { hw = 0.02; }
 
-	bool floor_suppress = (P.y < 0.06 && abs(d.y) < 0.1 && kind > 0.5);
-	if (floor_suppress) { hw = 0.0; }
+	float lat = max(grid_lattice, 0.01);
+	float gx = abs(fract(P.x / lat) - 0.5) * lat;
+	float gz = abs(fract(P.z / lat) - 0.5) * lat;
+	v_ongrid = (P.y < 0.06 && abs(d.y) < 0.1 && min(gx, gz) < 0.002) ? 1.0 : 0.0;
+
+	bool floor_contour = (P.y < 0.06 && abs(d.y) < 0.1 && kind > 0.5);
+	if (floor_contour) { hw = 0.0; }
 	float lift = lift_base + hw * abs(dot(dir, nrm));
 
 	v_core_px = core_px;
@@ -107,7 +114,7 @@ void vertex() {
 	v_side = side;
 	v_cc = mix(core_col, hot_col, (1.0 - dep) * 0.4);
 	v_a = 1.0 - cue * 0.6 * clamp(z0 / span, 0.0, 1.0);
-	if (floor_suppress) { v_a = 0.0; }
+	if (floor_contour) { v_a = 0.0; }
 	v_halo = glow_amount * 0.04;
 	if (kind > 0.5) { v_halo = glow_amount * 0.10; }
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
@@ -120,6 +127,9 @@ void fragment() {
 	if (debug_flat > 0.5) {
 		ALBEDO = vec3(0.0, 3.0, 0.0);
 		ALPHA = 1.0;
+	} else if (v_ongrid > 0.99) {
+		ALBEDO = vec3(0.0);
+		ALPHA = 0.0;
 	} else {
 		float vs = abs(v_side);
 		float expect = 1.0 / max(v_quad_px, 1e-3);
