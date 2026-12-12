@@ -1,4 +1,4 @@
-// verf line v40 · v30 geometry + ridge-crest mute + gamma-sum ceiling
+// verf line v44 · v30 geometry + ridge mute + deck-detail mute + sum ceiling
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -83,14 +83,14 @@ void vertex() {
 	mat4 VP = PROJECTION_MATRIX * VIEW_MATRIX;
 	vec4 c0 = VP * vec4(P, 1.0);
 	vec4 c1 = VP * vec4(P + pv * 0.02, 1.0);
-	vec4 e1 = VP * vec4(P + d * 0.02, 1.0);
+	vec4 e1 = VP * vec4(P + d * 0.5, 1.0);
 	float w0 = max(abs(c0.w), 1e-4);
 	float w1 = max(abs(c1.w), 1e-4);
 	float w2 = max(abs(e1.w), 1e-4);
 	vec2 sd = (c1.xy / w1 - c0.xy / w0) * res * 0.5 / 0.02;
 	vec2 dr = (e1.xy / w2 - c0.xy / w0) * res * 0.5;
 	float dL = length(dr);
-	if (dL > 1e-4) { dr = dr / dL; } else { dr = vec2(1.0, 0.0); }
+	if (dL > 1e-3) { dr = dr / dL; } else { dr = vec2(1.0, 0.0); }
 	float den = abs(dot(sd, vec2(-dr.y, dr.x)));
 	float lz = abs(dot(pv, fwd));
 	float kcap = 1.0;
@@ -107,6 +107,7 @@ void vertex() {
 	if (kind > 0.5) { v_halo = glow_amount * 0.30; }
 	if (kind < 0.5) { v_a = v_a * inner * 0.85; }
 	if (abs(d.y) < 0.5 && P.y > 0.010 && P.y < 0.075) { v_a = 0.0; }
+	if (kind < 0.5 && abs(d.y) < 0.5 && P.y < 0.08) { v_a = 0.0; }
 
 	VERTEX = P + pv * (side * hw) + nrm * 0.006;
 	NORMAL = nrm;
