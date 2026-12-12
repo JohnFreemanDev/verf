@@ -44,6 +44,7 @@ void vertex() {
 	vec3 nrm = NORMAL;
 	float nl = length(nrm);
 	if (nl > 1e-6) { nrm = nrm / nl; } else { nrm = vec3(0.0, 1.0, 0.0); }
+	if (dot(nrm, CAMERA_POSITION_WORLD - P) < 0.0) { nrm = -nrm; }
 
 	float mag = abs(UV.y);
 	float side = UV.y >= 0.0 ? 1.0 : -1.0;
@@ -70,7 +71,7 @@ void vertex() {
 	float dep = clamp(z / 18.0, 0.0, 1.0);
 
 	float taper = 0.72 - 0.28 * dep;
-	if (kind > 0.5) { taper = 1.15 - 0.45 * dep; }
+	if (kind > 0.5) { taper = 0.85 - 0.30 * dep; }
 	float k = detail_k;
 	if (kind > 0.5) { k = 1.0; }
 
