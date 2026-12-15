@@ -16,6 +16,7 @@ uniform vec3 core_col = vec3(1.0, 0.188, 0.275);
 uniform vec3 hot_col = vec3(1.0, 0.886, 0.902);
 uniform vec3 glow_col = vec3(1.0, 0.0, 0.2);
 uniform float debug_flat = 0.0;
+uniform float dbg_src = 1.0;
 
 varying float v_side;
 varying float v_core_px;
@@ -95,8 +96,8 @@ void vertex() {
 	float den = abs(dot(sd, vec2(-dr.y, dr.x)));
 	float lz = abs(dot(pv, fwd));
 	float kcap = 1.0;
-	if (lz > 1e-3) { kcap = 0.012 / lz; }
-	float hw = clamp(min(quad_px / max(den, 1e-3), kcap), 0.00005, 0.06);
+	if (lz > 1e-3) { kcap = 1.0; }
+	float hw = clamp(min(quad_px / max(den, 1e-3), kcap), 0.00005, 0.35);
 	if (debug_flat > 0.5) { hw = 0.02; }
 
 	v_real_px = hw * den;
@@ -120,10 +121,11 @@ void fragment() {
 		ALPHA = 1.0;
 	} else {
 		float s_px = abs(v_side) * v_real_px;
-		float aa = max(fwidth(s_px), 0.35);
+		float aa = max(length(vec2(dFdx(s_px), dFdy(s_px))), 0.35);
 		float cov = clamp((v_core_px + aa * 0.5 - s_px) / aa, 0.0, 1.0);
 		float h = pow(clamp(1.0 - abs(v_side), 0.0, 1.0), 2.0) * (1.0 - cov);
-		vec3 col = v_cc * (cov * v_a) + glow_col * (h * v_halo * v_a);
+				vec3 col = v_cc * (cov * v_a) + glow_col * (h * v_halo * v_a);
+		// dbg off
 		if (gamma_add > 0.5) {
 			vec3 dl = texture(screen_tex, SCREEN_UV).rgb;
 			vec3 dg = to_gam(dl);
