@@ -1,4 +1,4 @@
-// verf line v44 · v30 geometry + ridge mute + deck-detail mute + sum ceiling
+// verf line v119 · аналитическая производная, зажимы как в v118
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, world_vertex_coords;
 
@@ -16,7 +16,6 @@ uniform vec3 core_col = vec3(1.0, 0.188, 0.275);
 uniform vec3 hot_col = vec3(1.0, 0.886, 0.902);
 uniform vec3 glow_col = vec3(1.0, 0.0, 0.2);
 uniform float debug_flat = 0.0;
-uniform float dbg_src = 1.0;
 
 varying float v_side;
 varying float v_core_px;
@@ -67,7 +66,8 @@ void vertex() {
 	if (pl > 1e-6) { pv = pv / pl; } else { pv = vec3(1.0, 0.0, 0.0); }
 
 	vec4 vp = VIEW_MATRIX * vec4(P, 1.0);
-	float z = max(-vp.z, 0.15);
+	vp.z = min(vp.z, -0.15);
+	float z = -vp.z;
 	float span = max(fog_span, 1.0);
 	float dep = clamp(z / 18.0, 0.0, 1.0);
 
@@ -82,22 +82,24 @@ void vertex() {
 	float core_px = wB * 0.5;
 	float quad_px = wB * (1.0 + glow_amount * gk) * 0.5 + 0.75;
 
-	mat4 VP = PROJECTION_MATRIX * VIEW_MATRIX;
-	vec4 c0 = VP * vec4(P, 1.0);
-	vec4 c1 = VP * vec4(P + pv * 0.02, 1.0);
-	vec4 e1 = VP * vec4(P + d * 0.5, 1.0);
-	float w0 = max(abs(c0.w), 1e-4);
-	float w1 = max(abs(c1.w), 1e-4);
-	float w2 = max(abs(e1.w), 1e-4);
-	vec2 sd = (c1.xy / w1 - c0.xy / w0) * res * 0.5 / 0.02;
-	vec2 dr = (e1.xy / w2 - c0.xy / w0) * res * 0.5;
-	float dL = length(dr);
-	if (dL > 1e-3) { dr = dr / dL; } else { dr = vec2(1.0, 0.0); }
+	vec2 hpx = max(res, vec2(1.0)) * 0.5;
+	float p00 = max(PROJECTION_MATRIX[0][0], 1e-4);
+	float p11 = max(PROJECTION_MATRIX[1][1], 1e-4);
+	vec3 dv = (VIEW_MATRIX * vec4(d, 0.0)).xyz;
+	vec3 lv = (VIEW_MATRIX * vec4(pv, 0.0)).xyz;
+	float ddz = -dv.z;
+	float ldz = -lv.z;
+
+	vec2 sdir = vec2(p00 * (dv.x * z - vp.x * ddz) * hpx.x,
+	                 p11 * (dv.y * z - vp.y * ddz) * hpx.y);
+	float sl = length(sdir);
+	vec2 dr = (sl > 1e-6) ? sdir / sl : vec2(1.0, 0.0);
+
+	vec2 sd = vec2(p00 * (lv.x * z - vp.x * ldz) * hpx.x,
+	               p11 * (lv.y * z - vp.y * ldz) * hpx.y) / max(z * z, 1e-4);
 	float den = abs(dot(sd, vec2(-dr.y, dr.x)));
-	float lz = abs(dot(pv, fwd));
-	float kcap = 1.0;
-	if (lz > 1e-3) { kcap = 1.0; }
-	float hw = clamp(min(quad_px / max(den, 1e-3), kcap), 0.00005, 0.35);
+
+	float hw = clamp(quad_px / max(den, 1e-3), 0.00005, 0.35);
 	if (debug_flat > 0.5) { hw = 0.02; }
 
 	v_real_px = hw * den;
@@ -124,8 +126,7 @@ void fragment() {
 		float aa = max(length(vec2(dFdx(s_px), dFdy(s_px))), 0.35);
 		float cov = clamp((v_core_px + aa * 0.5 - s_px) / aa, 0.0, 1.0);
 		float h = pow(clamp(1.0 - abs(v_side), 0.0, 1.0), 2.0) * (1.0 - cov);
-				vec3 col = v_cc * (cov * v_a) + glow_col * (h * v_halo * v_a);
-		// dbg off
+		vec3 col = v_cc * (cov * v_a) + glow_col * (h * v_halo * v_a);
 		if (gamma_add > 0.5) {
 			vec3 dl = texture(screen_tex, SCREEN_UV).rgb;
 			vec3 dg = to_gam(dl);
