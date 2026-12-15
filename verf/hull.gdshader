@@ -1,6 +1,6 @@
-// verf hull v59 · только мелкая сетка, в локальных координатах меша
+// verf hull v53 · v40 look + isotropic metric + cell-edge layer
 shader_type spatial;
-render_mode unshaded, cull_disabled, specular_disabled, ambient_light_disabled, shadows_disabled;
+render_mode unshaded, cull_disabled, specular_disabled, ambient_light_disabled, shadows_disabled, world_vertex_coords;
 
 uniform vec3 core_col = vec3(1.0, 0.188, 0.275);
 uniform vec3 bg_col = vec3(0.027, 0.008, 0.035);
@@ -20,12 +20,14 @@ uniform float tex_on = 1.0;
 uniform float tex_step = 0.6;
 uniform float grid_px = 1.2;
 uniform float grid_gain = 1.0;
+uniform float edge_on = 0.0;
+uniform float edge_px = 2.6;
+uniform float edge_gain = 1.35;
 uniform float grid_aa = 0.7;
 uniform float fade_px = 2.0;
 
 varying vec3 v_nw;
 varying vec3 v_pw;
-varying vec3 v_lp;
 varying float v_z;
 
 float ch2l(float x) {
@@ -45,10 +47,9 @@ float fam(float dg, float m, float wpx) {
 }
 
 void vertex() {
-	v_lp = VERTEX;
-	v_pw = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	v_nw = normalize(MODEL_NORMAL_MATRIX * NORMAL);
-	v_z = max(-(VIEW_MATRIX * vec4(v_pw, 1.0)).z, 0.05);
+	v_nw = NORMAL;
+	v_pw = VERTEX;
+	v_z = max(-(VIEW_MATRIX * vec4(VERTEX, 1.0)).z, 0.05);
 }
 
 void fragment() {
@@ -70,22 +71,31 @@ void fragment() {
 	col += glow_col * ((0.03 + 0.24 * fr) * glow_amount * fog);
 
 	float upface = smoothstep(0.8, 0.95, n.y);
-	float ridge = upface * smoothstep(ridge_y0 - 0.004, ridge_y0 + 0.004, v_lp.y) * (1.0 - smoothstep(ridge_y1 - 0.004, ridge_y1 + 0.004, v_lp.y));
-	col += core_col * ridge_gain * fog * ridge;
+	float ridge = upface * smoothstep(ridge_y0 - 0.004, ridge_y0 + 0.004, v_pw.y) * (1.0 - smoothstep(ridge_y1 - 0.004, ridge_y1 + 0.004, v_pw.y));
+	vec3 rc = core_col * ridge_gain * fog;
+	col += rc * ridge;
 	col += glow_col * (ridge * ridge_gain * 0.25 * fog);
 
 	float st = max(tex_step, 0.01);
-	vec2 g = v_lp.xz / st;
+	vec2 g = v_pw.xz / st;
 	vec2 gx = vec2(dFdx(g.x), dFdy(g.x));
 	vec2 gz = vec2(dFdx(g.y), dFdy(g.y));
 	float mx = max(length(gx), 1e-7);
 	float mz = max(length(gz), 1e-7);
 
-	if (tex_on > 0.5 && upface > 0.5 && v_lp.y < ridge_y0) {
+	if (tex_on > 0.5 && upface > 0.5 && v_pw.y < ridge_y0) {
 		float cx = abs(fract(g.x) - 0.5);
 		float cz = abs(fract(g.y) - 0.5);
 		float fine = max(fam(cx, mx, grid_px), fam(cz, mz, grid_px));
 		col = mix(col, core_col * grid_gain * fog, clamp(fine, 0.0, 1.0) * 0.85);
+	}
+
+	if (edge_on > 0.5 && upface > 0.5) {
+		float bx = abs(fract(g.x + 0.5) - 0.5);
+		float bz = abs(fract(g.y + 0.5) - 0.5);
+		float edge = max(fam(bx, mx, edge_px), fam(bz, mz, edge_px));
+		vec3 ec = mix(core_col, hot_col, 0.22);
+		col = mix(col, ec * edge_gain * fog, clamp(edge, 0.0, 1.0) * 0.92);
 	}
 
 	col = pow(max(col, vec3(0.0)), vec3(max(gamma_out, 0.05)));
