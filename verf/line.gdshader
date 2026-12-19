@@ -54,6 +54,10 @@ void vertex() {
 	float dl = length(d);
 	if (dl > 1e-6) { d = d / dl; } else { d = vec3(1.0, 0.0, 0.0); }
 
+	if (abs(d.y) < 0.5 && P.y < 0.08) {
+		nrm = vec3(0.0, 1.0, 0.0);
+		if (dot(nrm, CAMERA_POSITION_WORLD - P) < 0.0) { nrm = -nrm; }
+	}
 	vec3 to_cam = CAMERA_POSITION_WORLD - P;
 	vec3 fwd = -to_cam;
 	float fl = length(fwd);
